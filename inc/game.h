@@ -87,6 +87,7 @@ s16  road_far_x(void);
 #define A_BEHIND  0x8000                /* for spr_add(): behind road and ground, only seen against the sky (over a crest) */
 extern u16 spr_count, *spr_ptr;
 void spr_begin(void);
+void spr_back(u16 end);                 /* 0, 1: what is added in between is behind all other sprites */
 /* culls, then appends the pieces of a frame to the sprite table (src/sprput.s) */
 static inline void spr_add(u16 frame, u16 tile, s16 x_, s16 y_, u16 attr)
 {

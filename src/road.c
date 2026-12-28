@@ -4,6 +4,8 @@
 
 #define GRID 31                                         /* 8 m steps -> 248 m */
 #define NS   13
+#define HP(z) (s16) (HALF_W * 65536.0 / (z) / 8192)
+static const s16 half_px[NS] = { HP(4.6), HP(6.0), HP(8.0), HP(11.0), HP(15.0), HP(20.0), HP(28.0), HP(40.0), HP(56.0), HP(80.0), HP(115.0), HP(165.0), HP(235.0) };    /* half the road, 1/8 px */
 static s16 samp_y[NS]; s16 road_crest[NS + 1];     /* height of the road on the screen; the highest point so far, 1/8 px */
 __attribute__((externally_visible, used)) s16 at_up;     /* road_at(): the same for that distance */
 const u8 road_near[32] = { 0, 3, 5, 6, 7, 8, 8, 9, 9, 9, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12, 12, 12, 12, 13, 13 };        /* samples up to z >> 11 */
@@ -91,31 +93,49 @@ void road_reset(void) { pitch_ok = 0; }
 
 s16 road_far_x(void) { s16 x, y; road_at(230 * 256); road_lat(0, &x, &y); return x; }
 
-/* polyline (near -> far) to x-per-line; returns the topmost line written */
-static __attribute__((noinline)) s16 scan_edge(const s16 *px, const s16 *py, s16 *out, s16 y, s16 i)
-{   /* i + 2 points, from line y upwards */
-    do
-    {
-        s16 x0 = *px++, y0 = *py++, y1 = *py, dy = y0 - y1;
-        if (dy <= 0) continue;
-        s16 yl = y << 3;
-        if (y1 >= yl) continue;                         /* completely below the current line */
-        s16 dxs = *px - x0, q;
-        s16 lim = dy << 6;
-        if (dxs > lim) q = 16384; else if (dxs < -lim) q = -16384;
-        else q = div16((s32) dxs << 8, dy);
-        s16 e = (y1 >> 3) + 1; if (e < TOP_LINE) e = TOP_LINE;
-        s16 n = y - e; if (n < 0) continue;
-        s32 st = (s32) q << 8, acc = ((s32) x0 << 13) + (mul16(y0 - yl, q) << 5), t;
-        s16 *o = out + y + 1; y = e - 1;
+/* The outline of the visible road, piece by piece and in any order: every line of the screen keeps the leftmost and the
+ * rightmost x that it meets.  So it does not matter which edge goes over a crest first, or whether one comes down again. */
+static s16 road_top, road_low;                  /* topmost line so far; lowest one still open */
+static __attribute__((noinline)) void outline(s16 x0, s16 y0, s16 x1, s16 y1)
+{
+    s16 dy = y0 - y1, dx, q, y, n, lim;
+    if (dy < 0) { q = x0; x0 = x1; x1 = q; q = y0; y0 = y1; y1 = q; dy = -dy; }
+    y = y0 >> 3; if (y > road_low) y = road_low;
+    n = (y1 >> 3) + 1; if (n < TOP_LINE) n = TOP_LINE;
+    if (y < n) return;
+    if (n < road_top) road_top = n;
+    n = y - n;
+    dx = x1 - x0; lim = dy << 6; if (dy > 500) lim = 32000;
+    if (dx > lim) q = 16384; else if (dx < -lim) q = -16384;
+    else q = div16((s32) dx << 8, dy);
+    s32 st = (s32) q << 8, acc = ((s32) x0 << 13) + (mul16(y0 - (y << 3), q) << 5), t;
+    s16 *l = lx + y + 1, *r = rx + y + 1;
+    asm volatile (
+        "1: move.l %[acc],%[t]\n swap %[t]\n"
+        "   cmp.w -(%[l]),%[t]\n bge.s 2f\n move.w %[t],(%[l])\n"
+        "2: cmp.w -(%[r]),%[t]\n ble.s 3f\n move.w %[t],(%[r])\n"
+        "3: add.l %[st],%[acc]\n dbra %[n],1b"
+        : [acc] "+d" (acc), [l] "+a" (l), [r] "+a" (r), [n] "+d" (n), [t] "=&d" (t) : [st] "d" (st) : "cc", "memory");
+}
+
+/* The same for the plain near part, where each edge simply goes on upwards: no comparing, half the time */
+static inline __attribute__((always_inline)) void edge(s16 x0, s16 y0, s16 x1, s16 y1, s16 *out)
+{
+    s16 dy = y0 - y1, dx, q, y = y0 >> 3, n = (y1 >> 3) + 1, lim;
+    if (y > BAR_LINE - 1) y = BAR_LINE - 1;
+    if (n < TOP_LINE) n = TOP_LINE;
+    if (y < n) return;
+    if (n < road_top) road_top = n;
+    n = y - n;
+    dx = x1 - x0; lim = dy << 6; if (dy > 500) lim = 32000;
+    if (dx > lim) q = 16384; else if (dx < -lim) q = -16384;
+    else q = div16((s32) dx << 8, dy);
+    s32 st = (s32) q << 8, acc = ((s32) x0 << 13) + (mul16(y0 - (y << 3), q) << 5), t;
+    s16 *o = out + y + 1;
 #define LN "move.l %0,%3\n swap %3\n move.w %3,-(%1)\n add.l %4,%0\n"
-        if (!(n & 1)) asm volatile (LN : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
-        if ((n = ((n + 1) >> 1) - 1) >= 0)
-        asm volatile ("1: " LN LN " dbra %2,1b"
-                      : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
-        if (y < TOP_LINE) break;
-    } while (--i >= 0);
-    return y + 1;
+    if (!(n & 1)) asm volatile (LN : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
+    if ((n = ((n + 1) >> 1) - 1) >= 0)
+    asm volatile ("1: " LN LN " dbra %2,1b" : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
 }
 
 static inline s16 *fill_b(s16 *hs, s16 n, s16 v)        /* n lines of plane B */
@@ -126,28 +146,15 @@ static inline s16 *fill_b(s16 *hs, s16 n, s16 v)        /* n lines of plane B */
     return hs;
 }
 
-/* The edge on the inside of the corner.  At big angles it does not come down the screen: near the camera it
- * rises again, out of the side of the picture, and everything below it is road.  far = value beyond that side. */
-static s16 inner_edge(s16 *ix, s16 *iy, s16 *in, s16 *ox, s16 *oy, s16 *out, s16 *ptop, s16 far)
+/* from the first point straight down to the bottom */
+static inline void down(s16 *o, s16 x, s16 y)
 {
-    s16 m = 0, k, y = BAR_LINE - 1, e;
-    for (k = 1; k < NS; k++) if (iy[k] > iy[m]) m = k;
-    if (m == 0) return scan_edge(ix, iy, in, y, NS - 2);
-    if (iy[m] - iy[NS - 1] > 48)
-    {   /* it still comes down for a while */
-        e = iy[m] >> 3; if (e < TOP_LINE) e = TOP_LINE;
-        for (; y > e; y--) in[y] = far;
-        return scan_edge(ix + m, iy + m, in, y, NS - 2 - m);
-    }
-    /* it only rises: the other edge goes on round the far end and back along this one */
-    s16 cx[NS + 1], cy[NS + 1], *a = cx, *b = cy;
-    *a++ = ox[NS - 1]; *b++ = oy[NS - 1];
-    for (k = NS - 1; k >= 0; k--) { *a++ = ix[k]; *b++ = iy[k]; }
-    *ptop = e = scan_edge(cx, cy, out, *ptop - 1, NS - 1);
-    for (; y >= e; y--) in[y] = far;
-    return e;
+    s16 e = (y >> 3) + 1; if (e < TOP_LINE) e = TOP_LINE;
+    if (e < road_top) road_top = e;
+    fill_b(o + e, BAR_LINE - e, x);
 }
 
+#define FOLD(t_) { s16 l_ = (t_) >> 3; plain = 0; if (l_ < road_low) road_low = l_; }
 __attribute__((noinline)) void road_raster(void)
 {
     s16 ax[NS], ay[NS], bx[NS], by[NS]; u16 i; s16 y;
@@ -164,21 +171,56 @@ __attribute__((noinline)) void road_raster(void)
         X -= sh13(mul16(cam_x, sc));
         rotate((s16) X, Y, &cxp, &cyp);
         cyp += hy;
-        L = sh13(mul16(HALF_W, sc)); d = sh14(mul16(L, r_sin));
+        L = half_px[i]; d = sh14(mul16(L, r_sin));
         ax[i] = cxp - L; ay[i] = cyp + d; bx[i] = cxp + L; by[i] = cyp - d;
     }
-    s16 ta, tb;
-    if (r_sin >= 0) { ta = scan_edge(ax, ay, lx, BAR_LINE - 1, NS - 2); tb = inner_edge(bx, by, rx, ax, ay, lx, &ta, 640); }
-    else            { tb = scan_edge(bx, by, rx, BAR_LINE - 1, NS - 2); ta = inner_edge(ax, ay, lx, bx, by, rx, &tb, -320); }
-    s16 top = ta;
-    if (ta != tb)
-    {   /* one edge goes over the crest before the other: close the road along the crest, which leans with the camera */
-        s16 *o = lx, lo = ta, v = lx[ta], d = rx[tb], st, acc; top = tb;
-        if (ta < tb) { o = rx; lo = tb; v = rx[tb]; d = lx[ta]; top = ta; }
-        d -= v; if (d > 1000) d = 1000; else if (d < -1000) d = -1000;
-        st = div16((s32) d << 5, lo - top); acc = 0;
-        for (y = lo - 1; y >= top; y--) { acc += st; o[y] = v + (acc >> 5); }
+    {
+        u32 *p = (u32*) (lx + TOP_LINE), *q = (u32*) (rx + TOP_LINE); s16 m = samp_y[0], run = 0, q0, plain = 1;
+        u32 none_l = 0x04000400, none_r = 0xFC00FC00; i = (BAR_LINE - TOP_LINE) / 8 - 1;
+        asm volatile ("1: move.l %[a],(%[p])+\n move.l %[a],(%[p])+\n move.l %[a],(%[p])+\n move.l %[a],(%[p])+\n"
+                      "   move.l %[b],(%[q])+\n move.l %[b],(%[q])+\n move.l %[b],(%[q])+\n move.l %[b],(%[q])+\n dbra %[n],1b"
+                      : [p] "+a" (p), [q] "+a" (q), [n] "+d" (i) : [a] "d" (none_l), [b] "d" (none_r) : "cc", "memory");
+        road_top = BAR_LINE; road_low = BAR_LINE - 1;
+        /* Leaning a lot, the inner edge comes into the picture from the side: below its lowest point all is road */
+        s16 ka = 0, kb = 0, ta, tb, xc = 0, xd = 0;                      /* first point used of each edge, its highest line */
+        while (ka < 6 && ay[ka + 1] > ay[ka]) ka++;
+        while (kb < 6 && by[kb + 1] > by[kb]) kb++;
+        ta = ay[ka]; tb = by[kb];
+        q0 = ka ? -320 * 8 : ax[0]; if (ta < BAR_LINE * 8) down(lx, q0 >> 3, ta);
+        q0 = kb ? 640 * 8 : bx[0]; if (tb < BAR_LINE * 8) down(rx, q0 >> 3, tb);
+        for (i = 0; i < NS - 1; i++)
+        {
+            s16 Y0 = samp_y[i], Y1 = samp_y[i + 1];
+            if (Y1 >= m)
+            {   /* behind the crest: the road ends in a line that leans with the camera */
+                if (run) { outline(ax[i], ay[i], bx[i], by[i]); xc = ax[i]; xd = bx[i]; }
+                run = plain = 0; continue;
+            }
+            s16 x0 = ax[i], y0 = ay[i], x1 = bx[i], y1 = by[i], x2 = ax[i + 1], y2 = ay[i + 1], x3 = bx[i + 1], y3 = by[i + 1];
+            if (Y0 > m)
+            {   /* it comes into view again on the way */
+                s16 f = div16((s32) (Y0 - m) << 8, Y0 - Y1);
+                x0 += (s16) (mul16(x2 - x0, f) >> 8); y0 += (s16) (mul16(y2 - y0, f) >> 8);
+                x1 += (s16) (mul16(x3 - x1, f) >> 8); y1 += (s16) (mul16(y3 - y1, f) >> 8);
+                if (x1 < xc) FOLD(ta) else if (x0 > xd) FOLD(tb)
+            }
+            /* A line can only show one stretch of road.  Where the far end swings back down beside the near part, the near
+             * one has the line and the far one is seen above it. */
+            if (i >= ka)
+            {
+                if (y2 > y0) { if (x2 < x0) FOLD(ta) else FOLD(tb) }
+                if (plain) { edge(x0, y0, x2, y2, lx); ta = y2; } else { outline(x0, y0, x2, y2); if (road_low == BAR_LINE - 1 && y2 < ta) ta = y2; }
+            }
+            if (i >= kb)
+            {
+                if (y3 > y1) { if (x3 < x1) FOLD(ta) else FOLD(tb) }
+                if (plain) { edge(x1, y1, x3, y3, rx); tb = y3; } else { outline(x1, y1, x3, y3); if (road_low == BAR_LINE - 1 && y3 < tb) tb = y3; }
+            }
+            m = Y1; run = 1;
+        }
+        if (run) outline(ax[i], ay[i], bx[i], by[i]);
     }
+    s16 top = road_top;
 
     /* --- plane A --- */
     sky_rows = top >> 3; if (sky_rows > 11) sky_rows = 11; else if (sky_rows < 7) sky_rows = 7;

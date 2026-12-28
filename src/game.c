@@ -278,6 +278,11 @@ static inline u16 flip_of(u16 frame) { return ~frames[frame].p->tile & A_FLIP; }
 
 #define CAM_BACK 1346                           /* camera is 5.26 m behind the player */
 
+static u32 last_flip;                           /* vtimer then */
+#define VLINE (*(vu8*) 0xC00008)
+/* 30 fps have priority: is there just enough time left to finish this frame? */
+static inline u16 out_of_time(u8 line) { u8 v; return vtimer != last_flip && (v = VLINE) >= line && v < 224; }
+
 static u16 tile_budget;                         /* bytes of streaming allowed this frame */
 static void stream(u16 frame, u16 tile)
 {
@@ -304,13 +309,10 @@ static void pool_init(void)
 static Ent *pool_get(u16 f, u16 lo)
 {
     Ent *e = ent, *fr = NULL; u16 i, now = tick, pass;
-    for (i = 0; i < N_ENT; i++, e++)
-    {
-        if (e->frame == (s16) f) goto found;
-        if (!fr && (e->frame < 0 || (u16) (now - e->stamp) > 1)) fr = e;
-    }
+    for (; e < ent + N_ENT; e++) if (e->frame == (s16) f) goto found;
     if (frames[f].count <= 16)                                  /* small ones: one size off is good enough */
-        for (i = 0, e = ent; i < N_ENT; i++, e++) if (e->frame >= (s16) lo && e->frame <= (s16) f + 1 && e->frame >= (s16) f - 1) goto found;
+        for (e = ent; e < ent + N_ENT; e++) if ((e->frame == (s16) f - 1 && f > lo) || e->frame == (s16) f + 1) goto found;
+    for (i = N_ENT, e = ent; i; i--, e++) if (e->frame < 0 || (u16) (now - e->stamp) > 1) { fr = e; break; }
     u16 n = (frames[f].count + 7) >> 3;
     if (frames[f].count * 32 > tile_budget) return NULL;
     if (!fr) for (i = 0, e = ent; i < N_ENT; i++, e++) if (e->stamp != now) { fr = e; break; }
@@ -349,6 +351,15 @@ static Ent *pool_near(u16 f, u16 lo, u16 hi)
     return b;
 }
 
+/* things behind a crest wait here until the others are placed: see spr_back() */
+static struct { u16 f, t, at; s16 x, y; } later[12]; static u16 n_later;
+static void add_or_wait(u16 f, u16 t, s16 x, s16 y, u16 at)
+{
+    if (!(at & A_BEHIND)) { spr_add(f, t, x, y, at); return; }
+    if (n_later == 12) return;
+    later[n_later].f = f; later[n_later].t = t; later[n_later].x = x; later[n_later].y = y; later[n_later++].at = at;
+}
+
 static s16 traffic;                             /* machines on screen: the far road pieces give way to them */
 static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
 {   /* front = 1: machines nearer than the player */
@@ -378,7 +389,7 @@ static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
         if (!e) e = pool_near(f, team, team + N_RIVAL_SIZE * 3 - 1);
         if (!e) continue;
         road_at(z); road_lat(r->x, &x, &y);
-        spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (road_hidden(z) ? A_BEHIND : 0) | (l > 0 ? flip_of(e->frame) : 0));
+        add_or_wait(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (road_hidden(z) ? A_BEHIND : 0) | (l > 0 ? flip_of(e->frame) : 0));
     }
 }
 
@@ -420,11 +431,6 @@ static void patches_init(void)
     }
 }
 
-static u32 last_flip;                           /* vtimer then */
-#define VLINE (*(vu8*) 0xC00008)
-/* 30 fps have priority: is there just enough time left to finish this frame? */
-static inline u16 out_of_time(void) { u8 v; return vtimer != last_flip && (v = VLINE) >= 168 && v < 224; }
-
 static __attribute__((noinline)) void draw_patches(s32 cam)
 {
     u16 n, rows = traffic > 2 ? 6 : 11, cnt = spr_count, *sp = spr_ptr;
@@ -440,7 +446,7 @@ static __attribute__((noinline)) void draw_patches(s32 cam)
 
     for (n = 0; n < rows; n++, b++, z += 1024)
     {
-        if (cnt >= 80 || out_of_time()) break;                          /* only the farthest, least visible ones are missing then */
+        if (cnt >= 80 || out_of_time(168)) break;                          /* only the farthest, least visible ones are missing then */
         if (z < 1200) continue;
         u16 h = hash(b >= N_SEG * 2 ? b - N_SEG * 2 : b); s16 x, y, dx, dy, ex, ey;
         const Patch1 *q = set + pick(z, patch_z, 6);
@@ -483,7 +489,7 @@ static __attribute__((noinline)) void put_scenery(u16 kind, s16 x, s16 y, u16 at
         if (b) { f = b->frame; t = T_POOL + b->page * 8; } else { f = tab[14]; t = T_SHEET; }
     }
     else t = T_SHEET;
-    spr_add(f, t, x, y, at);
+    add_or_wait(f, t, x, y, at);
 }
 
 static __attribute__((noinline)) void draw_scenery(s32 cam)
@@ -493,6 +499,7 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
     {
         if (++seg >= N_SEG) seg = 0;
         if (z < 1300) continue;
+        if (n > 8 && out_of_time(146)) break;
         u8 ol = trk_left[seg], or = trk_right[seg];
         if (!(ol | or) && seg) continue;
         road_at(z); u16 hid = road_hidden(z) ? A_BEHIND : 0;
@@ -525,6 +532,9 @@ static s16 yaw;                                  /* background pan */
 static __attribute__((noinline)) void draw_far(void)
 {   /* bushes on the true horizon, clouds behind: all of it behind the ground */
     s16 i;
+    spr_back(0);
+    for (i = 0; i < n_later; i++) spr_add(later[i].f, later[i].t, later[i].x, later[i].y, later[i].at);
+    n_later = 0;
     s16 y0 = world_hy, x0 = 160 - (s16) (((s32) GROUND_DY * r_sin) >> 14);
     s16 t = (s16) (((s32) r_sin * 2) >> 7);      /* tan, 8 bits */
     s16 dip = ((t < 0 ? -t : t) >> 5) - 5;       /* no gap below them on the slope */
@@ -543,6 +553,7 @@ static __attribute__((noinline)) void draw_far(void)
             spr_add(FR_CLOUD + (sky[i].f & 1), T_SHEET, x, y0 - sky[i].y - (s16) (mul16(x - 160, t) >> 8), A_PAL(1) | A_BEHIND | (sky[i].f & 2 ? A_FLIP : 0));
         }
     }
+    spr_back(1);
 }
 
 static __attribute__((noinline)) void draw_hud_sprites(void)

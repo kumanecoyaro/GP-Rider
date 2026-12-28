@@ -33,7 +33,7 @@ enum { NONE, TYRE, RIM, ALU, DARK, PIPE, FAIR, PANEL, STRIPE, STRIPE2, SCREEN, L
 typedef struct { float d; int m; } H;
 #define PUT(d_, m_) do { float q_ = d_; if (q_ < h.d) { h.d = q_; h.m = m_; } } while (0)
 static float YC, YS, LC, LS, LIFT, hang, lean;
-static const float WIDE = 1.10f, RT = .095f;                 /* tyre section */
+static const float WIDE = 1.0f, RT = .115f;                 /* tyre section: radius up and down */
 
 static void wheel(H *o, V p, float R, float r, float w, float rim)
 {   /* p relative to the axle */
@@ -51,57 +51,52 @@ static void wheel(H *o, V p, float R, float r, float w, float rim)
 static H machine(V p)
 {
     H h = { 9, 0 }; float t, ax = fabsf(p.x), d, e; V m = v(ax, p.y, p.z);
-    wheel(&h, v(p.x, p.y - .325f, p.z), .325f, RT, .100f, .215f);
-    PUT(fmaxf(fabsf(ax - .112f) - .005f, hypotf(p.y - .325f, p.z) - .092f), STRIPE);         /* sprocket, disc */
-    {   /* front wheel, forks, discs, mudguard */
-        V q = v(p.x, p.y - .300f, p.z - 1.41f); float R = hypotf(q.y, q.z);
-        wheel(&h, q, .300f, .064f, .064f, .215f);
-        PUT(fmaxf(fabsf(fabsf(q.x) - .072f) - .006f, fabsf(R - .125f) - .030f), STRIPE);
-        PUT(cap(m, v(.105f, .30f, 1.41f), v(.105f, .84f, 1.17f), .030f, .036f, &t), ALU);
-        PUT(fmaxf(fmaxf(fabsf(R - .318f) - .010f, fabsf(q.x) - .072f), -(q.y + .1f - q.z * .7f)), FAIR);
+    wheel(&h, v(p.x, p.y - .335f, p.z), .335f, RT, .175f, .200f);
+    PUT(fmaxf(fabsf(ax - .185f) - .006f, hypotf(p.y - .335f, p.z) - .085f), RIM);
+    {   /* front wheel and forks, hardly ever in sight */
+        V q = v(p.x, p.y - .300f, p.z - 1.36f); wheel(&h, q, .300f, .070f, .080f, .200f);
+        PUT(cap(m, v(.115f, .30f, 1.36f), v(.115f, .84f, 1.12f), .032f, .036f, &t), ALU);
     }
-    /* swinging arm: an arched beam on each side */
-    d = cap(m, v(.105f, .43f, .52f), v(.130f, .475f, .30f), .046f, .040f, &t); e = cap(m, v(.130f, .475f, .30f), v(.138f, .325f, .0f), .040f, .026f, &t);
+    /* swinging arm and foot rests */
+    d = cap(m, v(.150f, .46f, .52f), v(.205f, .47f, .26f), .050f, .044f, &t); e = cap(m, v(.205f, .47f, .26f), v(.215f, .335f, .0f), .044f, .032f, &t);
     PUT(smin(d, e, .03f), ALU);
-    PUT(cap(p, v(0, .48f, .26f), v(0, .74f, .36f), .042f, .042f, &t), DARK);
-    PUT(box(p, v(0, .60f, .62f), v(.135f, .24f, .22f), .06f), DARK);
-    PUT(cap(m, v(.10f, .40f, .30f), v(.235f, .47f, .17f), .013f, .013f, &t), ALU);             /* foot rests */
-    /* tail: a slim wedge that kicks up, open underneath; the exhaust comes out of its end */
+    PUT(cap(m, v(.12f, .47f, .34f), v(.300f, .50f, .20f), .018f, .018f, &t), ALU);
+    PUT(box(p, v(0, .62f, .56f), v(.17f, .26f, .16f), .05f), DARK);
+    PUT(box(p, v(0, .74f, .22f), v(.13f, .05f, .30f), .03f), DARK);
+    /* tail: a wide cowl arched over the tyre, open below, its back plate carries two round exhausts */
     {
-        float k = cl((p.z + .34f) / .78f, 0, 1), top = 1.055f - .20f * k + .02f * k * k, th = .038f + .055f * k, w = .060f + .085f * k * (2 - k) ;
-        float y = (p.y - (top - th)) / th; V q = v(ax - w * (1 - .35f * cl(y, 0, 1)) + .022f, fabsf(p.y - (top - th)) - th + .022f, fabsf(p.z - .05f) - .39f + .022f);
-        d = (len(v(fmaxf(q.x, 0), fmaxf(q.y, 0), fmaxf(q.z, 0))) + fminf(fmaxf(q.x, fmaxf(q.y, q.z)), 0) - .022f) * .80f;
-        PUT(d, y > .02f ? FAIR : y > -.30f ? STRIPE : y > -.52f ? STRIPE2 : PANEL);
-        PUT(box(p, v(0, 1.018f, -.342f), v(.036f, .012f, .010f), .005f), LAMP);
-        PUT(box(p, v(0, .865f, .44f), v(.110f, .035f, .16f), .03f), DARK);                    /* seat */
-        d = cap(p, v(0, .915f, -.33f), v(0, .80f, .20f), .052f, .050f, &t);
-        PUT(d, t < .13f ? (hypotf(p.x, p.y - .915f) < .036f && p.z < -.30f ? DARK : ALU) : PIPE);
+        float k = cl((p.z + .30f) / .80f, 0, 1), W = .195f + .035f * k, top = .985f - .05f * k; V q; float in, y = top - p.y, out;
+        /* section: arch, legs reaching down at the sides, longest at the back */
+        out = hypotf(fmaxf(ax - W + .10f, 0) , fmaxf(p.y - top + .10f, 0)) - .10f; out = fmaxf(out, fmaxf(ax - W, p.y - top));
+        in = hypotf(fmaxf(ax - W + .125f, 0), fmaxf(p.y - top + .195f, 0)) - .085f;
+        q.z = fabsf(p.z - .12f) - .40f; d = fmaxf(fmaxf(fmaxf(out, -in), q.z), .665f + .10f * k - p.y) * .85f;
+        PUT(d, p.z < -.262f ? (y > .115f || ax > W - .035f ? STRIPE2 : PANEL) : y < .030f + .020f * k || ax < W - .055f ? FAIR : y < .085f ? STRIPE : y < .125f ? STRIPE2 : FAIR);
+        for (int i = -1; i <= 1; i += 2)
+        {
+            float r = hypotf(p.x - i * .078f, p.y - .915f); d = fmaxf(r - .050f, fabsf(p.z + .18f) - .145f);
+            PUT(d, r > .038f ? ALU : DARK);
+        }
+        PUT(box(p, v(0, .962f, -.284f), v(.030f, .010f, .012f), .006f), LAMP);
+        PUT(ell(p, v(0, .985f, .12f), v(.135f, .055f, .26f)), FAIR);
     }
-    /* tank, fairing with a rounded nose, bubble screen, belly pan */
-    d = ell(p, v(0, .93f, .74f), v(.150f, .125f, .24f)); PUT(d, FAIR);
-    {
-        float w = 1 - .25f * cl((p.z - 1.0f) / .5f, 0, 1);
-        d = ell(v(p.x / w, p.y, p.z), v(0, .64f, .98f), v(.225f, .33f, .40f)) * .85f;
-        e = ell(p, v(0, .92f, 1.26f), v(.190f, .165f, .30f)); d = smin(d, e, .09f);
-        d = fmaxf(d, .285f - hypotf(p.y - .30f, p.z - 1.41f) * 1.0f - .0f);                     /* wheel arch open to the front */
-        e = p.y - .10f * (p.z - 1.0f);
-        PUT(d, e < .44f ? PANEL : e < .475f ? STRIPE2 : e < .52f ? STRIPE : FAIR);
-        PUT(ell(p, v(0, 1.03f, 1.16f), v(.140f, .135f, .24f)), SCREEN);
-    }
-    d = smin(box(p, v(0, .30f, .72f), v(.115f, .085f, .30f), .05f), 9, .01f); PUT(d, PANEL);
-    PUT(cap(m, v(.08f, .93f, 1.06f), v(.275f, .925f, .96f), .015f, .015f, &t), DARK);
+    /* tank and the big fairing further on */
+    PUT(ell(p, v(0, .96f, .76f), v(.180f, .13f, .24f)), FAIR);
+    d = ell(p, v(0, .66f, 1.00f), v(.285f, .34f, .40f)) * .85f; e = ell(p, v(0, .93f, 1.24f), v(.235f, .17f, .28f)); d = smin(d, e, .09f);
+    PUT(d, p.y < .46f ? PANEL : p.y < .50f ? STRIPE2 : p.y < .56f ? STRIPE : FAIR);
+    PUT(ell(p, v(0, 1.05f, 1.15f), v(.17f, .14f, .22f)), SCREEN);
+    PUT(cap(m, v(.10f, .95f, 1.02f), v(.32f, .95f, .94f), .017f, .017f, &t), DARK);
     return h;
 }
 
 enum { PEL, BAC, CHE, NEC, HEA, LSH, RSH, LEL, REL, LHA, RHA, LHI, RHI, LKN, RKN, LFO, RFO, LTO, RTO, NJ };
 static const V J0[NJ] = {   /* straight on, tucked in */
-    { 0, .985f, .27f }, { 0, 1.115f, .43f }, { 0, 1.225f, .62f }, { 0, 1.320f, .74f }, { 0, 1.425f, .83f },
-    { -.185f, 1.245f, .62f }, { .185f, 1.245f, .62f }, { -.330f, 1.035f, .74f }, { .330f, 1.035f, .74f }, { -.255f, .935f, .97f }, { .255f, .935f, .97f },
-    { -.095f, .960f, .29f }, { .095f, .960f, .29f }, { -.245f, .830f, .66f }, { .245f, .830f, .66f }, { -.195f, .535f, .13f }, { .195f, .535f, .13f }, { -.205f, .480f, .28f }, { .205f, .480f, .28f } };
+    { 0, 1.045f, .30f }, { 0, 1.200f, .46f }, { 0, 1.320f, .64f }, { 0, 1.415f, .76f }, { 0, 1.530f, .84f },
+    { -.225f, 1.335f, .64f }, { .225f, 1.335f, .64f }, { -.400f, 1.090f, .74f }, { .400f, 1.090f, .74f }, { -.300f, .965f, .95f }, { .300f, .965f, .95f },
+    { -.120f, 1.010f, .32f }, { .120f, 1.010f, .32f }, { -.330f, .860f, .64f }, { .330f, .860f, .64f }, { -.285f, .565f, .20f }, { .285f, .565f, .20f }, { -.295f, .500f, .34f }, { .295f, .500f, .34f } };
 static const V J1[NJ] = {   /* hanging off to the left, inside knee and elbow out */
-    { -.170f, .960f, .24f }, { -.215f, 1.090f, .42f }, { -.275f, 1.205f, .62f }, { -.330f, 1.290f, .74f }, { -.385f, 1.385f, .84f },
-    { -.445f, 1.110f, .64f }, { -.110f, 1.300f, .62f }, { -.480f, .905f, .80f }, { .150f, 1.115f, .76f }, { -.260f, .930f, .98f }, { .250f, .940f, .97f },
-    { -.245f, .915f, .27f }, { -.065f, .985f, .27f }, { -.500f, .740f, .56f }, { .185f, .930f, .60f }, { -.205f, .515f, .12f }, { .195f, .550f, .12f }, { -.250f, .480f, .27f }, { .200f, .500f, .27f } };
+    { -.215f, 1.000f, .26f }, { -.270f, 1.150f, .42f }, { -.330f, 1.275f, .60f }, { -.385f, 1.365f, .72f }, { -.450f, 1.470f, .80f },
+    { -.540f, 1.170f, .60f }, { -.130f, 1.390f, .60f }, { -.590f, .960f, .76f }, { .190f, 1.190f, .74f }, { -.310f, .960f, .95f }, { .300f, .965f, .95f },
+    { -.300f, .950f, .27f }, { -.095f, 1.035f, .28f }, { -.590f, .760f, .46f }, { .235f, .985f, .58f }, { -.300f, .540f, .18f }, { .285f, .580f, .18f }, { -.350f, .505f, .32f }, { .290f, .520f, .33f } };
 static V J[NJ], HU, HR, HF;
 
 static H rider(V p)
@@ -110,23 +105,23 @@ static H rider(V p)
     if (bk.z > 0) bk = mul(bk, -1);
     {
         V q = add(p, mul(bk, dot(sub(p, J[BAC]), bk) * .15f));
-        d = smin(cap(q, J[PEL], J[BAC], .132f, .126f, &t), cap(q, J[BAC], J[CHE], .126f, .145f, &t2), .07f);
-        d = smin(d, cap(q, J[LSH], J[RSH], .092f, .092f, &t2), .10f);
-        d = smin(d, cap(p, J[LHI], J[RHI], .128f, .128f, &t2), .07f);
+        d = smin(cap(q, J[PEL], J[BAC], .160f, .160f, &t), cap(q, J[BAC], J[CHE], .160f, .175f, &t2), .07f);
+        d = smin(d, cap(q, J[LSH], J[RSH], .108f, .108f, &t2), .10f);
+        d = smin(d, cap(p, J[LHI], J[RHI], .155f, .155f, &t2), .07f);
         d = smin(d, cap(p, J[CHE], J[NEC], .095f, .070f, &t2), .06f);
     }
     al = dot(sub(p, J[PEL]), ax) / len(sub(J[CHE], J[PEL])); side = fabsf(dot(sub(p, J[BAC]), sh));
-    PUT(d, al < .02f ? NAVY : al < .46f ? (side > .115f ? NAVY : WHITE) : al < .62f ? BAND1 : al < .82f ? BAND2 : NAVY);
+    PUT(d, al < .02f ? NAVY : al < .46f ? (side > .150f ? NAVY : WHITE) : al < .62f ? BAND1 : al < .82f ? BAND2 : NAVY);
     { V c = add(J[CHE], mul(bk, .105f)); PUT(cap(p, add(c, mul(ax, -.04f)), add(c, mul(ax, .13f)), .050f, .062f, &t), t > .5f ? WHITE : NAVY); }
     for (s = 0; s < 2; s++)
     {
         #define LIMB(A, B, ra, rb, M_) d = cap(p, J[A + s], J[B + s], ra, rb, &t); PUT(d, M_);
-        LIMB(LSH, LEL, .088f, .066f, t < .42f ? NAVY : t < .58f ? BAND1 : t < .76f ? BAND2 : WHITE)
-        LIMB(LEL, LHA, .064f, .046f, t < .72f ? NAVY : WHITE)
+        LIMB(LSH, LEL, .105f, .080f, t < .42f ? NAVY : t < .58f ? BAND1 : t < .76f ? BAND2 : WHITE)
+        LIMB(LEL, LHA, .078f, .056f, t < .72f ? NAVY : WHITE)
         PUT(ell(p, J[LHA + s], v(.054f, .050f, .060f)), GLOVE);
-        LIMB(LHI, LKN, .120f, .080f, t < .62f ? NAVY : t < .74f ? BAND1 : t < .88f ? BAND2 : NAVY)
-        PUT(ell(p, add(J[LKN + s], v(s ? .030f : -.030f, -.012f, .0f)), v(.068f, .078f, .082f)), KNEE);
-        LIMB(LKN, LFO, .076f, .056f, t < .42f ? NAVY : BOOT)
+        LIMB(LHI, LKN, .145f, .100f, t < .62f ? NAVY : t < .74f ? BAND1 : t < .88f ? BAND2 : NAVY)
+        PUT(ell(p, add(J[LKN + s], v(s ? .030f : -.030f, -.012f, .0f)), v(.080f, .092f, .096f)), KNEE);
+        LIMB(LKN, LFO, .096f, .070f, t < .50f ? NAVY : BOOT)
         d = cap(p, J[LFO + s], J[LTO + s], .050f, .040f, &t); PUT(d, t < .6f ? BOOT : DARK);
     }
     {   /* helmet */
@@ -144,7 +139,7 @@ static H map(V w)
 {   /* world -> machine: yaw, then roll on the lowest part of the round tyre */
     V p = v(w.x * YC + w.z * YS, w.y, -w.x * YS + w.z * YC); H a, b; float y;
     y = p.y - RT - .0f; p = v((p.x * LC + y * LS) / WIDE, -p.x * LS + y * LC + RT, p.z);
-    a = machine(p); a.d *= .97f; b.d = ell(p, v(-.12f * hang, .96f, .50f), v(.62f, .68f, .75f)); if (b.d > .15f) { b.m = 0; } else b = rider(p);
+    a = machine(p); a.d *= .97f; b.d = ell(p, v(-.12f * hang, .96f, .50f), v(.80f, .85f, .85f)); if (b.d > .15f) { b.m = 0; } else b = rider(p);
     return b.d < a.d ? b : a;
 }
 
@@ -152,7 +147,7 @@ int main(int argc, char **argv)
 {
     if (argc < 9) return 1;
     int W = atoi(argv[1]), Hh = atoi(argv[2]), i, y; float sc = atof(argv[3]), cx = atof(argv[4]), foot = atof(argv[5]); lean = atof(argv[6]); float yaw = atof(argv[7]); hang = atof(argv[8]);
-    const float CZ = 5.2f, CY = 1.55f; unsigned char *o = calloc(W * Hh, 4); V SUN = nor(v(-.40f, .78f, -.55f)), cam = v(0, CY, -CZ);
+    const float CZ = 2.45f, CY = 1.02f; unsigned char *o = calloc(W * Hh, 4); V SUN = nor(v(-.40f, .78f, -.55f)), cam = v(0, CY, -CZ);
     YC = cosf(yaw); YS = sinf(yaw); LC = cosf(lean); LS = sinf(lean); LIFT = lean * .45f;
     for (i = 0; i < NJ; i++) J[i] = mix(J0[i], J1[i], hang);
     {   /* the rider keeps the head more upright than the machine and looks into the corner */
@@ -161,7 +156,7 @@ int main(int argc, char **argv)
     #pragma omp parallel for schedule(dynamic, 4)
     for (y = 0; y < Hh; y++) for (int x = 0; x < W; x++)
     {
-        V d = nor(v((x + .5f - cx) / (sc * CZ), -(y + .5f - (Hh - foot)) / (sc * CZ) - CY / CZ, 1)), p, n, hv; float t = CZ - 1.6f, df, ao, sh, l; H h = { 9, 0 }; int k; const float e = .002f;
+        V d = nor(v((x + .5f - cx) / (sc * CZ), -(y + .5f - (Hh - foot)) / (sc * CZ) - CY / CZ, 1)), p, n, hv; float t = CZ - 1.2f, df, ao, sh, l; H h = { 9, 0 }; int k; const float e = .002f;
         for (k = 0; k < 130; k++) { h = map(add(cam, mul(d, t))); if (h.d < .0008f) break; t += h.d * .75f; if (t > CZ + 3) break; }
         if (h.d >= .003f) continue;
         p = add(cam, mul(d, t));

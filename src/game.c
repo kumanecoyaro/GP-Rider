@@ -244,7 +244,7 @@ static __attribute__((noinline)) void move_rivals(void)
     {
         Rider *r = &rv[i]; u16 seg = (u16) (r->pos >> 11);
         s32 d = r->tot - mine;
-        u16 far = d > 38000 || d < -8000;                       /* out of sight: every fourth tick, four steps at once */
+        u16 far = d > 28000 || d < -2500;                       /* out of sight: every fourth tick, four steps at once */
         if (state != ST_GRID && (!far || !((tick + i) & 3)))
         {
             s16 vt = (s16) (mulu16(trk_vmax[seg], r->skill) >> 4), cv = trk_curve[seg];
@@ -292,7 +292,7 @@ static u32 last_flip;                           /* vtimer then */
 /* 30 fps have priority: is there just enough time left to finish this frame? */
 static inline u16 out_of_time(u8 line) { u8 v; u16 t = vtimer - last_flip; return t && (t > 1 || ((v = VLINE) >= line && v < 224)); }
 
-volatile u16 dbg_miss, dbg_near, dbg_s0, dbg_s1, dbg_s2, dbg_kerb;
+volatile u16 dbg_cut, dbg_miss, dbg_near, dbg_s0, dbg_s1, dbg_s2, dbg_kerb;
 static u16 tile_budget, first_pic;                          /* bytes of streaming allowed this frame */
 #define N_DQ 32
 static u16 dq[N_DQ][8], n_dq;
@@ -317,17 +317,20 @@ static void stream(u16 frame, u16 tile)
 #define PAGE        4                           /* tiles */
 #define POOL_PAGES  ((VR_WINDOW / 32 - T_POOL) / PAGE)
 #define N_ENT       100
-typedef struct { u16 frame, page, n, stamp; } Ent;
-static Ent ent[N_ENT];
-static u16 pool_next, n_free;
-static u8 free_ent[N_ENT];
-static u8 page_ent[POOL_PAGES];                 /* whose page: entry + 1 */
+typedef struct { u16 frame, stamp; u8 page, n; u16 next; } Ent;   /* a stretch of the pool, frame 0 = nothing in it.  They hang together in order of place, all round */
+static Ent ent[N_ENT];                          /* number 0 always begins at page 0 */
+#define AT(o_) ((Ent*) ((u8*) ent + (s16) (o_)))        /* links are distances from the start of the table */
+#define OFF(e_) ((u16) ((u8*) (e_) - (u8*) ent))
+static u16 n_free, free_ent[N_ENT];
+static Ent *hand;                               /* where to look first the next time */
 static u8 where[N_STREAM];                      /* entry + 1 of each streamed frame, 0 = not in the pool */
+static u16 no_room;                             /* so many pages in a row are not to be had any more in this frame: do not search again */
 
 static void pool_init(void)
 {
-    u16 i; for (i = 0; i < N_ENT; i++) { ent[i].frame = 0; ent[i].stamp = 0xFFF0; free_ent[i] = i; }
-    memset(page_ent, 0, sizeof(page_ent)); memset(where, 0, sizeof(where)); pool_next = 0; n_free = N_ENT;
+    u16 i; for (i = 1; i < N_ENT; i++) free_ent[i - 1] = i * sizeof(Ent);
+    ent[0].frame = 0; ent[0].page = 0; ent[0].n = POOL_PAGES; ent[0].next = 0; n_free = N_ENT - 1; hand = ent;
+    memset(where, 0, sizeof(where));
 }
 
 static inline Ent *pool_has(u16 f)
@@ -338,38 +341,42 @@ static inline Ent *pool_has(u16 f)
 
 static __attribute__((noinline)) Ent *pool_load_(u16 f)
 {
-    u16 n = (frames[f].count + PAGE - 1) >> 2, now = tick, w; Ent *e; u8 *q, *start, *end = page_ent + POOL_PAGES;
-    s16 left = POOL_PAGES * 2;
-    if (!n_free) return NULL;
-    start = q = page_ent + pool_next;
-    while (q < start + n)
-    {   /* whole entries at a time */
-        if (start + n > end) start = q = page_ent;
-        if ((w = *q))
-        {
-            e = &ent[(u16) (w - 1)]; w = page_ent + e->page + e->n - q; q += w;
-            if (e->stamp == now) start = q;
-        }
-        else { q++; w = 1; }
-        if ((left -= w) <= 0) return NULL;
+    u16 n = (frames[f].count + PAGE - 1) >> 2, now = tick, sum = 0; Ent *e = hand, *first = e, *nx, *cur; s16 left = POOL_PAGES + n;
+    if (n >= no_room) return NULL;
+    while (TRUE)
+    {   /* neighbours that nobody needs, until there is room enough */
+        u16 k = e->n; if ((left -= k) <= 0) { no_room = n; return NULL; }
+        if (e == ent) { sum = 0; first = e; }
+        nx = AT(e->next);
+        if ((u16) (now - e->stamp) <= 1 && e->frame) { sum = 0; first = nx; }           /* those of the last picture stay: they may have to stand in */
+        else if ((sum += k) >= n) break;
+        e = nx;
     }
-    pool_next = start - page_ent + n;
-    q = start; end = start + n;
-#define ROLLED asm volatile ("")                /* a handful of bytes: unrolling only costs time */
-    do
+    cur = e;
+    for (e = first; ; e = nx)
     {   /* evicted */
-        if (!(w = *q)) { q++; continue; }
-        free_ent[n_free++] = --w; e = &ent[w]; where[e->frame - FR_STREAM] = 0;
-        q = page_ent + e->page; w = e->n; do { *q++ = 0; ROLLED; } while (--w);
-    } while (q < end);
-    w = free_ent[--n_free]; e = &ent[w];
-    e->frame = f; e->page = start - page_ent; e->n = n; e->stamp = now; where[f - FR_STREAM] = ++w;
-    q = start; do { *q++ = w; ROLLED; } while (--n);
-    stream(f, T_POOL + e->page * PAGE);
+        nx = AT(e->next); if (e->frame) where[e->frame - FR_STREAM] = 0;
+        if (e != first) free_ent[n_free++] = OFF(e);
+        if (e == cur) break;
+    }
+    e = first;
+    if ((sum -= n))
+    {   /* what is left over */
+        if (n_free) { Ent *r = AT(free_ent[--n_free]); r->frame = 0; r->page = e->page + n; r->n = sum; r->next = OFF(nx); nx = r; }
+        else n += sum;
+    }
+    e->n = n; e->next = OFF(nx); hand = nx; e->frame = f; e->stamp = now; where[f - FR_STREAM] = (OFF(e) >> 3) + 1;
+    stream(f, T_POOL + ((u16) e->page << 2));
     return e;
 }
 
-static inline Ent *pool_load(u16 f) { return (u16) (frames[f].count << 5) > tile_budget ? NULL : pool_load_(f); }
+static u16 loads;                                /* how many more may be fetched now.  The others make do with a drawing much like theirs for a frame */
+static inline Ent *pool_load(u16 f)
+{
+    Ent *e; if (!loads || (u16) (frames[f].count << 5) > tile_budget) return NULL;
+    if ((e = pool_load_(f))) loads--;
+    return e;
+}
 
 /* -> where the frame is, NULL = not possible this time */
 static inline Ent *pool_get(u16 f) { Ent *e = pool_has(f); return e ? e : pool_load(f); }
@@ -397,6 +404,7 @@ static void add_or_wait(u16 f, u16 t, s16 x, s16 y, u16 at)
     later[n_later].f = f; later[n_later].t = t; later[n_later].x = x; later[n_later].y = y; later[n_later++].at = at;
 }
 
+static s16 roll_step;                           /* which of the angles things are drawn for.  With some play, so that they do not all change again at once */
 static s16 traffic;                             /* machines on screen: the far road pieces give way to them */
 static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
 {   /* front = 1: machines nearer than the player */
@@ -435,7 +443,7 @@ static const u16 patch_z[6] = { 1850, 2620, 3700, 5400, 8000, 0 };
 
 /* Everything on and beside the track stands on a grid of 4 m, so each distance is worked out only once.
  * row m is the m-th line of the grid in front of the camera: row_z(m) away, number (cam >> 10) + 1 + m on the lap */
-#define N_ROWS 28
+#define N_ROWS 36
 static struct { s16 x, y, sc, up; } row[N_ROWS]; static u8 row_ok[N_ROWS]; static u16 row_z0, row_odd;
 static void rows_init(s32 cam) { u16 i; for (i = 0; i < N_ROWS; i++) row_ok[i] = 0; row_z0 = 1024 - ((u16) cam & 1023); row_odd = (u16) cam & 1024 ? 0 : 1; }     /* row_odd: the first one that starts a segment */
 static inline u16 row_at(u16 m)                 /* as road_at(), returns the distance */
@@ -476,7 +484,7 @@ static __attribute__((noinline)) Ent *kerb_get(const u16 *q, s16 x, s16 y)
 static __attribute__((noinline)) void pick_kerbs(void)
 {
     u16 seg = cam_seg, z = row_z0 + (row_odd << 10), n = 11, m = row_odd, have = 0xFFFF; s16 x0 = 0, y0 = 0, x1 = 0, y1 = 0; Kerb *k = kb;
-    s16 r = (roll + 80) >> 5; r = r < 0 ? 0 : r >= N_WROLL ? N_WROLL - 1 : r;
+    s16 r = roll_step;
     const u16 *kz = kerb_z + KERB_PAIR, *fl = kerb_frame + (u16) (N_WROLL - 1 - r) * (N_KERB * 5) + KERB_PAIR * 5, *fr = kerb_frame + (u16) r * (N_KERB * 5) + KERB_PAIR * 5;
     const s16 *lim = kerb_lim + KERB_PAIR * 5;
 #define ONE(q_, x_, y_, at_) { const u16 *q = q_; if (*q || *--q) { \
@@ -556,7 +564,7 @@ static __attribute__((noinline)) void draw_patches(s32 cam, u16 n, u16 rows)
 
     for (; n < rows; n++, b++, z += 1024)
     {
-        if (cnt >= 80 || out_of_time(168)) break;                          /* only the farthest, least visible ones are missing then */
+        if (cnt >= 80 || out_of_time(180)) break;                          /* only the farthest, least visible ones are missing then */
         if (z < 1200) continue;
         u16 h = hash(b >= N_SEG * 2 ? b - N_SEG * 2 : b); s16 x, y, dx, dy, ex, ey;
         const Patch1 *q = set + pick(z, patch_z, 6);
@@ -593,57 +601,25 @@ static __attribute__((noinline)) void put_object(u16 kind, s16 x, s16 y, u16 at)
     if (b) add_or_wait(b->frame, T_POOL + b->page * PAGE, x, y, at);
 }
 
-/* A wall is a row of pieces, 8 m long, from WLONG on 16 m.  Each is a drawing for the nearest of N_WSIZE distances and N_WROLL
- * angles of the picture, and for how far the piece has to reach: up to the foot of the next one. */
-typedef struct { s16 x, y; const u16 *tab; const u8 *ww; u16 at, n; } Wall;     /* foot, drawings for the distance, their widths; n = segments it is long, 0 = none */
-#define WALLS_TO 71                             /* sprites: the rest is for the horizon and more road */
-#define WALL_FAR 8000                           /* 1/256 m: two segments at a time from here */
-static s16 wall_l[2];
-#define WB(k) (k) * (N_WROLL * N_WSLOT * 4)
-static const u16 wall_base[] = { WB(0), WB(1), WB(2), WB(3), WB(4), WB(5), WB(6), WB(7), WB(8), WB(9), WB(10), WB(11) };
-static u16 wall_row[2];                         /* roll for left and right, as an index into wall_frame */
+/* Rails, fences, hoardings, trees, stands: panels facing the rider, a drawing for each of N_WSIZE distances and N_WROLL angles of
+ * the picture.  They stand 16 m apart, low ones 8 m as long as they are near.  What makes the speed is that they move */
+#define WALL_LOW 5                              /* kinds before this one */
+#define WALL_ODD 9000                           /* 1/256 m */
+#define WALL_END 25600
+#define WALL_PER (N_WROLL * N_WSIZE)
 
-/* no transfer time left: the next angle, the next size, ... */
-static __attribute__((noinline)) Ent *wall_near(const u16 *p)
+/* it cannot be fetched now: the size next to it, the angle next to it, or any at all - nothing may blink */
+static __attribute__((noinline)) Ent *wall_near(const u16 *p, u16 kind)
 {
-    static const s8 d[] = { 4, -4, N_WSLOT * 4, -N_WSLOT * 4, 1, -1, 8, -8, N_WSLOT * 4 + 4, N_WSLOT * 4 - 4, -N_WSLOT * 4 + 4, -N_WSLOT * 4 - 4 };
-    const u16 *lo = wall_frame + (u16) (p - wall_frame) / (N_WROLL * N_WSLOT * 4) * (N_WROLL * N_WSLOT * 4), *hi = lo + N_WROLL * N_WSLOT * 4, *q; u16 i; Ent *b;
-    for (i = 0; i < sizeof(d); i++) { q = p + d[i]; if (q >= lo && q < hi && *q && (b = pool_has(*q))) { dbg_near++; return b; } }
-    dbg_miss++; return NULL;
-}
-
-static __attribute__((noinline)) void put_wall(const Wall *w, s16 x1, s16 y1)
-{
-    s16 x = w->x, y = w->y, wd = x1 - x, lim; u16 at = w->at, n = 1, f, i; const u8 *ww = w->ww; const u16 *tab = w->tab; Ent *b;
-    if (x < -40 && x1 < -40) return;
-    if (x > 360 && x1 > 360) return;
-    if (!(at & A_FLIP)) wd = -wd;
-    if (wd < (ww < wall_w + 4 * 4 ? 7 : 2)) return;             /* near by, such a sliver says nothing */
-    if (wd <= (lim = *ww++) + 2) ;
-    else if (tab++, wd <= (lim = *ww++) + 2) ;
-    else if (tab++, wd <= (lim = *ww++) + 2) ;
-    else
-    {   /* it comes across, on the outside of a corner */
-        if (tab[1]) { tab++; lim = *ww; } else if (!*tab) return;
-        if (wd > lim + 3) n = wd > lim * 2 + 6 ? 3 : 2;
-    }
-    if (!(f = *tab)) { if (tab == w->tab) return; ww--; lim = *--ww; if (!(f = *--tab)) return; }
-    if (n == 1 && wd > lim + 1)
-    {   /* a little short: let it end where it should */
-        s16 m = wd - lim; y += div16(mul16(y1 - y, m), wd); x += at & A_FLIP ? m : -m;
-    }
-    if ((i = where[f - FR_STREAM])) { b = &ent[(u16) (i - 1)]; b->stamp = tick; }
-    else
+    static const s8 d[] = { N_WSIZE, -N_WSIZE, 1, -1, N_WSIZE + 1, N_WSIZE - 1, 1 - N_WSIZE, -1 - N_WSIZE, 2, -2 };
+    const u16 *lo = wall_frame + kind * WALL_PER, *hi = lo + WALL_PER, *q; u16 i; Ent *b;
+    for (i = 0; i < sizeof(d); i++) { q = p + d[i]; if (q >= lo && q < hi && (b = pool_has(*q))) { dbg_near++; return b; } }
+    for (i = 3; i < WALL_PER; i++)
     {
-        if (n == 1 && off_screen(&frames[f], x, y)) return;
-        if (!(b = pool_load(f)) && !(b = wall_near(tab))) return;
-        f = b->frame;
+        if (p + i < hi && (b = pool_has(p[i]))) return b;
+        if (p - i >= lo && (b = pool_has(*(p - i)))) return b;
     }
-    i = T_POOL + (b->page << 2);
-    add_or_wait(f, i, x, y, at);
-    if (n == 1) return;
-    s16 dx = x1 - x, dy = y1 - y; if (n == 2) { dx >>= 1; dy >>= 1; } else { dx = div16(dx, 3); dy = div16(dy, 3); }
-    while (--n) { x += dx; y += dy; add_or_wait(f, i, x, y, at); }
+    dbg_miss++; return NULL;
 }
 
 /* gantries and the bridge: one drawing from 24 m on, nearer - and the bridge always - a row of slices */
@@ -671,50 +647,46 @@ static __attribute__((noinline)) void put_over(u16 kind, u16 z, u16 hid)
 
 static __attribute__((noinline)) void draw_scenery(s32 cam)
 {
-    u16 seg = (u16) (cam >> 11), z = 2048 - ((u16) cam & 2047), n, m = row_odd, sz = 0; Wall w[2], *p;
-    s16 r = (roll + 80) >> 5; r = r < 0 ? 0 : r >= N_WROLL ? N_WROLL - 1 : r;
-    wall_row[1] = r * (N_WSLOT * 4); wall_row[0] = (N_WROLL - 1 - r) * (N_WSLOT * 4);
-    w[0].n = w[1].n = 0;
-    for (n = 0; n < 13; n++, z += 2048, m += 2)
+    u16 seg = (u16) (cam >> 11) + 1, z = 2048 - ((u16) cam & 2047), m = row_odd, now = tick; const u16 *zz = wall_z;
+    s16 r = roll_step;
+    const u16 *tr = wall_frame - WALL_PER + (u16) r * N_WSIZE, *tl = wall_frame - WALL_PER + (u16) (N_WROLL - 1 - r) * N_WSIZE;
+    if (seg >= N_SEG) seg = 0;
+    const u32 *sd = trk_side + seg, *line = seg > 20 ? trk_side + N_SEG : trk_side;
+    if (z < 1500) { z += 2048; m += 2; sd++; }
+    for (; z < WALL_END; z += 2048, m += 2, sd++)
     {
-        u16 kind, o, hid, over; s16 la = 0, L = 0, dy = 0, x, y;
-        if (++seg >= N_SEG) seg = 0;
-        if (z < 1500) continue;
-        if (spr_count > WALLS_TO || out_of_time(n > 3 ? 145 : 162)) break;
-        o = trk_obj[seg]; over = trk_over[seg]; kind = trk_left[seg];
-        if (!(kind | trk_right[seg] | o | over | w[0].n | w[1].n) && seg) continue;
-        row_at(m); hid = road_hidden(z) ? A_BEHIND : 0;
-        if (seg == 0 && !hid)
+        u32 what = *sd; u16 k; s16 x, y;
+        if (z > WALL_ODD && ((u16) (sd - trk_side) & 1)) what &= 0xFFFF;
+        if (!what && sd != line) continue;
+        if (loads > 1 && out_of_time(145)) loads = 1;                       /* short of time: make do with what is there, but leave nothing out */
+        if (out_of_time(192)) { dbg_cut++; break; }                    /* emergency only */
+        row_at(m); u16 hid = road_hidden(z) ? A_BEHIND : 0;
+        while (z > *zz) { zz++; tr++; tl++; }
+        s16 cx = at_x, cy = at_y, sc = at_sc;
+        if (sd == line && !hid)
         {   /* start / finish line */
             u16 s = z < 4200 ? 0 : z < 7000 ? 1 : z < 12000 ? 2 : 3; s16 k, st = s ? 512 : 420;
             for (k = -HALF_W + 256; k < HALF_W; k += st) { road_lat(k, &x, &y); spr_add(FR_CHECK + s, T_SHEET, x, y, A_PAL(1)); }
         }
-        if (over) put_over(over - 1, z, hid);
-        while (z > wall_z[sz]) sz++;
-        s16 cx = at_x, cy = at_y, sc = at_sc;
-#define LAT(l_) if (la != (l_)) { la = l_; L = sh13(mul16(la, sc)); dy = sh14(mul16(L, r_sin)); }
-        u16 side;
-        for (side = 0, p = w; ; side = 1, p++, kind = trk_right[seg], o >>= 3)
-        {
-            if (p->n && (p->n != 2 || !(seg & 1)))
-            {   /* the last piece ends here */
-                s16 l = wall_l[side]; LAT(l)
-                if (side) { x = (cx + L) >> 3; y = (cy - dy) >> 3; } else { x = (cx - L) >> 3; y = (cy + dy) >> 3; }
-                put_wall(p, x, y); p->n = 0;
-            }
-            if (!p->n && kind)
-            {
-                s16 l = wall_lat[kind - 1]; LAT(l) wall_l[side] = l;
-                if (side) { p->x = (cx + L) >> 3; p->y = (cy - dy) >> 3; } else { p->x = (cx - L) >> 3; p->y = (cy + dy) >> 3; }
-                u16 s = sz; p->n = 1;
-                if (z + 2048 >= WALL_FAR && !(seg & 1)) { p->n = 2; s += 2; } else if (s > WLONG + 1) s = WLONG + 1;
-                s <<= 2; p->ww = wall_w + s; p->tab = wall_frame + wall_base[kind - 1] + wall_row[side] + s;
-                p->at = A_PAL(wall_pal[kind - 1]) | hid | (side ? 0 : A_FLIP);
-            }
-            if (o & 7) { s16 l = OBJ_LAT + (kind ? OBJ_BACK : 0); road_lat(side ? l : -l, &x, &y); put_object((o & 7) - 1, x, y, A_PAL(1) | hid | (side ? 0 : A_FLIP)); }
-            if (side || out_of_time(168)) break;
+        if ((u8) (what >> 8)) put_over((u8) (what >> 8) - 1, z, hid);
+#define PANEL(tab_, sx_, sy_, fl_) \
+        { \
+            s16 L = sh13(mul16(wall_lat[k - 1], sc)), d = sh14(mul16(L, r_sin)); \
+            const u16 *q = tab_ + mulu16(k, WALL_PER); u16 f = *q, w; Ent *b; \
+            x = (cx sx_ L) >> 3; y = (cy sy_ d) >> 3; \
+            if ((w = where[f - FR_STREAM])) { b = &ent[(u16) (w - 1)]; b->stamp = now; } \
+            else if (off_screen(&frames[f], x, y)) b = NULL; \
+            else if (!(b = pool_load(f)) && (b = wall_near(q, k - 1))) f = b->frame; \
+            if (b) add_or_wait(f, T_POOL + ((u16) b->page << 2), x, y, A_PAL(wall_pal[k - 1]) | hid | (fl_)); \
         }
-#undef LAT
+        if ((k = what >> 24)) PANEL(tl, -, +, A_FLIP)
+        if ((k = (u8) (what >> 16))) PANEL(tr, +, -, 0)
+#undef PANEL
+        if ((k = (u8) what))
+        {
+            if (k & 7) { road_lat(-(OBJ_LAT + (what >> 24 ? OBJ_BACK : 0)), &x, &y); put_object((k & 7) - 1, x, y, A_PAL(1) | hid | A_FLIP); }
+            if (k >> 3) { road_lat(OBJ_LAT + ((u8) (what >> 16) ? OBJ_BACK : 0), &x, &y); put_object((k >> 3) - 1, x, y, A_PAL(1) | hid); }
+        }
     }
 }
 
@@ -728,9 +700,9 @@ static __attribute__((noinline)) void draw_far(void)
     s16 y0 = world_hy, x0 = 160 - (s16) (((s32) GROUND_DY * r_sin) >> 14);
     s16 t = (s16) (((s32) r_sin * 2) >> 7);      /* tan, 8 bits */
     s16 dip = ((t < 0 ? -t : t) >> 5) - 5;       /* no gap below them on the slope */
-    for (i = 0; i < 5; i++)
+    for (i = 0; i < 3; i++)
     {
-        s16 x = ((i * 102 + yaw + ((i & 3) * 9)) & 511) - 80;
+        s16 x = ((i * 170 + yaw) & 511) - 80;
         if (x > 340) continue;
         spr_add(FR_HILL + (i & 1), T_SHEET, x, y0 - (s16) (mul16(x - x0, t) >> 8) + dip, A_PAL(1) | A_BEHIND);
     }
@@ -740,8 +712,8 @@ static __attribute__((noinline)) void draw_far(void)
         if (e && x > -30 && x < 350) spr_add(e->frame, T_POOL + e->page * PAGE, x, y0 - (s16) (mul16(x - x0, t) >> 8) + 2, A_PAL(1) | A_BEHIND);
     }
     {   /* banks of cumulus put together from one drawing and its mirror image, streaks higher up */
-        static const struct { s16 x, y, f; } sky[] = { { 0, 6, 0 }, { 30, 2, 2 }, { 200, 26, 1 }, { 334, 9, 0 }, { 410, 32, 1 } };
-        for (i = 0; i < 5; i++)
+        static const struct { s16 x, y, f; } sky[] = { { 0, 6, 0 }, { 30, 2, 2 }, { 200, 26, 1 }, { 334, 9, 0 } };
+        for (i = 0; i < 4; i++)
         {
             s16 x = ((sky[i].x + (yaw >> 1)) & 511) - 80;
             if (x > 350) continue;
@@ -813,25 +785,25 @@ static __attribute__((noinline)) void draw_scene(void)
 {
     s32 cam = wrap(ppos - CAM_BACK);
     tile_budget = first_pic ? 20000 : 4300; first_pic = 0;           /* the first picture is made with the screen off */
+    no_room = 255;
+    { s16 a = (roll_step << 5) - 80; if (roll < a - 5 || roll >= a + 37) { a = (roll + 80) >> 5; roll_step = a < 0 ? 0 : a >= N_WROLL ? N_WROLL - 1 : a; } }
     pick_pose();
     road_setup(cam, px, roll, shake);
     road_raster();
     spr_begin();
-    u16 road_rows;
     rows_init(cam);
     draw_hud_sprites();
-    pick_kerbs();
+    loads = 4; pick_kerbs(); loads = 3;
     draw_rivals(cam, 1);
     draw_player();
     draw_rivals(cam, 0);
-    draw_kerbs(); road_rows = traffic > 2 ? 3 : 4;
-    draw_patches(cam, 0, road_rows);                /* the feeling of speed comes from these: they have their share for sure */
+    draw_kerbs();
     dbg_s0 = spr_count;
-    draw_scenery(cam);
+    loads = 4; draw_scenery(cam);
     dbg_s1 = spr_count;
-    draw_far();
+    loads = 1; draw_far();
     dbg_s2 = spr_count;
-    draw_patches(cam, road_rows, traffic > 2 ? 6 : 11);
+    draw_patches(cam, 0, 7);                        /* what is left of the table and of the 320 pixels a line: one grain less does not show */
     spr_end();
     yaw -= (s16) (mul16(trk_curve[cam_seg], speed >> 4) >> 13);
     if (!out_of_time(206)) hud_update();            /* it can wait */

@@ -182,7 +182,7 @@ def shrink(big, w, h, pal):
     return o
 
 
-SCEN_PX = list(range(5, 16)) + list(range(16, 42, 2)) + list(range(43, 78, 3)) + list(range(80, 125, 5))
+SCEN_PX = [6, 9, 13, 18, 25, 35, 48, 66, 90, 120]          # a few sizes are enough: it is the moving that counts
 #        name     drawing             width / height, real height (m), largest size
 SCEN = [('TREE', lambda: tree(160)[0], .8, 6.0, 80), ('POLE', lambda: T.pole(160), .2, 8.5, 120), ('HUT', T.hut, 56 / 48, 2.8, 55),
         ('TOWER', T.tower, .3, 13.0, 120), ('MARKER', T.marker, 60 / 72, 1.9, 40)]
@@ -398,7 +398,7 @@ def title():
 
 def main():
     track = json.load(open(ROOT + '/tools/track.json')); hdr = []; sheet = Sheet(); fr = {}
-    WJ = [(n, s_, j, k) for n in range(len(T.WALLS)) for j in range(len(T.ROLLS)) for s_ in range(len(T.SLOTS)) for k in range(4)]
+    WJ = [(n, s_, j) for n in range(len(T.WALLS)) for j in range(len(T.ROLLS)) for s_ in range(len(T.Z0))]
     OJ = [(k, i, d_) for k in range(len(T.OVER)) for d_ in T.ROLLS for i in range(len(T.OVER_Z))]
     BJ = [(k, z, d_) for k in range(len(T.OVER) + 1) for d_ in T.ROLLS for z in T.BRIDGE_Z]; nw, no = len(WJ), len(OJ)
     with Pool(4) as p:
@@ -444,6 +444,7 @@ def main():
         scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(121)])
     f0 = len(bikes.frames); wt, ot, bt = [], [], []       # trackside.py
     for o in side[:nw]: wt.append(0 if o is None else bikes.add(*o))
+    big = [(T.WALLS[q[0]][0], q[1], q[2], bikes.frames[f][1], len(bikes.frames[f][2])) for q, f in zip(WJ, wt) if bikes.frames[f][1] > 133]; assert not big, big      # more than one frame may fetch
     for o in side[nw:nw + no]: ot.append(bikes.add(*o))
     for o in side[nw + no:]: bt.append(bikes.add(*o))
     kt = [bikes.add(*k_) if k_ else 0 for k_ in krb]
@@ -507,10 +508,10 @@ def main():
     for n, l in fr.items(): h.append('#define FR_%s %d' % (n, l[0] + (len(sheet.frames) if n in bike_names else 0)))
     base_ = {id(sheet): 0, id(bikes): len(sheet.frames)}
     nb = len(sheet.frames); tab = lambda n, dim, v: ['const %s%s = {' % (n, dim)] + ['  ' + ', '.join(map(str, v[i:i + 24])) + ',' for i in range(0, len(v), 24)] + ['};', '']
-    nr, ns = len(T.ROLLS), len(T.SLOTS); fx = lambda v: [x + nb if x else 0 for x in v]
+    nr, ns = len(T.ROLLS), len(T.Z0); fx = lambda v: [x + nb if x else 0 for x in v]
     c += tab('u16 scen_frame', '[%d]' % (len(SCEN) * 121), [x + nb for row in scen for x in row]) + tab('u16 scen_h', '[]', [round(q[3] * 256) for q in SCEN]) + tab('u8 scen_max', '[]', [q[4] for q in SCEN])
     c += tab('u16 wall_frame', '[%d]' % len(wt), fx(wt)) + tab('u8 wall_pal', '[]', [q[4] for q in T.WALLS]) + tab('u16 wall_lat', '[]', [round(q[2] * 256) for q in T.WALLS])
-    c += tab('u8 wall_w', '[%d]' % (ns * 4), [min(255, round(T.width(i, k))) for i in range(ns) for k in range(4)])
+    c += tab('u8 wall_alt', '[]', T.ALT)
     lim = lambda z: [round(256 * (a_ * b_) ** .5) for a_, b_ in zip(z, z[1:])] + [65535]
     c += tab('u16 wall_z', '[]', lim(T.Z0)) + tab('u16 over_z', '[]', lim(T.OVER_Z)) + tab('u16 bridge_z', '[]', lim(T.BRIDGE_Z))
     c += tab('u16 over_frame', '[%d]' % len(ot), fx(ot)) + tab('u16 bridge_frame', '[%d]' % len(bt), fx(bt)) + tab('u16 kerb_frame', '[]', fx(kt)) + tab('u16 kerb_z', '[]', lim([q[0] for q in T.KERB if q[1] == 'w'])[:-1] + [0] + lim([q[0] for q in T.KERB if q[1] == 'rw']) + lim([q[0] for q in T.KERB if q[1] == 'rwrw']))
@@ -518,9 +519,9 @@ def main():
     c += tab('s16 kerb_lim', '[]', [(kw(i, k) + kw(i, k + 1)) // 2 if k < 4 else 9999 for i in range(len(T.KERB)) for k in range(5)]) + tab('u16 wheel_frame', '[]', fx(wheel))
     h += ['#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */' % nb, '#define N_STREAM %d' % len(bikes.frames),
           'extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */'] + ['#define SC_%s %d' % (q[0], i) for i, q in enumerate(SCEN)]
-    h += ['extern const u16 wall_frame[];            /* [kind][roll][slot][side view], 0 = nothing to see */', 'extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_w[];',
+    h += ['extern const u16 wall_frame[];            /* [kind][roll][size] */', 'extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_alt[];',
           'extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];',
-          '#define N_WROLL %d' % nr, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(q[1] == 'w' for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSLOT %d' % ns, '#define N_WSIZE %d' % len(T.Z0), '#define WLONG %d                  /* sizes from here on also exist 16 m long: slot + 2 */' % 5, '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
+          '#define N_WROLL %d' % nr, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(q[1] == 'w' for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSIZE %d' % ns, '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
     zz = [1346 * top / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
     c += ['const u16 rival_z[N_RIVAL_SIZE] = { ' + ', '.join('%d' % z_ for z_ in zz) + ', 65535 };', '']
     h += ['#define N_RIVAL_SIZE %d' % len(rv_px), 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']

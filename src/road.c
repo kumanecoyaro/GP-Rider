@@ -131,17 +131,19 @@ static inline __attribute__((always_inline)) void edge(s16 x0, s16 y0, s16 x1, s
     else q = div16((s32) dx << 8, dy);
     s32 st = (s32) q << 8, acc = ((s32) x0 << 13) + (mul16(y0 - (y << 3), q) << 5), t;
     s16 *o = out + y + 1;
-#define LN "move.l %0,%3\n swap %3\n move.w %3,-(%1)\n add.l %4,%0\n"
-    if (!(n & 1)) asm volatile (LN : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
-    if ((n = ((n + 1) >> 1) - 1) >= 0)
-    asm volatile ("1: " LN LN " dbra %2,1b" : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
+    /* whole pixels in the low word, the fraction above it and one step ahead: its carry is the X bit of the next line */
+    asm volatile ("swap %0" : "+d" (acc)); asm volatile ("swap %0" : "+d" (st)); t = st & 0xFFFF0000;
+    asm volatile (
+        "   move.w %[n],%%d0\n not.w %%d0\n and.w #7,%%d0\n add.w %%d0,%%d0\n add.w %%d0,%%d0\n lsr.w #3,%[n]\n add.l %[t],%[acc]\n jmp 1f(%%pc,%%d0.w)\n"
+        "1: .rept 8\n move.w %[acc],-(%[o])\n addx.l %[st],%[acc]\n .endr\n dbra %[n],1b"
+        : [acc] "+d" (acc), [o] "+a" (o), [n] "+d" (n) : [st] "d" (st), [t] "d" (t) : "d0", "cc", "memory");
 }
 
 static inline s16 *fill_b(s16 *hs, s16 n, s16 v)        /* n lines of plane B */
 {
     if (n <= 0) return hs;
     if (n & 1) *hs++ = v;
-    if ((n >>= 1)) { u32 w = (u16) v; w |= w << 16; n--; asm volatile ("1: move.l %2,(%0)+\n dbra %1,1b" : "+a" (hs), "+d" (n) : "d" (w) : "cc", "memory"); }
+    if ((n >>= 1)) { u32 w = (u16) v; w |= w << 16; n--; asm volatile ("   move.w %1,%%d0\n not.w %%d0\n and.w #7,%%d0\n add.w %%d0,%%d0\n lsr.w #3,%1\n jmp 1f(%%pc,%%d0.w)\n1: .rept 8\n move.l %2,(%0)+\n .endr\n dbra %1,1b" : "+a" (hs), "+d" (n) : "d" (w) : "d0", "cc", "memory"); }
     return hs;
 }
 

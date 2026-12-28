@@ -45,10 +45,19 @@ def barrier(u, v, d, c):
     c[m & (v < .1)] = 12
 
 
-def bushes(u, v, d, c, h, base=0, seed=1):
-    x = u; top = h * (.72 + .14 * np.sin(x * 2 * np.pi / 8 + seed) + .10 * np.sin(x * 2 * np.pi * 3 / 8 + 2 * seed) + .05 * np.sin(x * 2 * np.pi * 5 / 8))
-    m = (v >= base) & (v < top) & (c == 0); g = np.maximum(d, .28); r = _hash(np.floor(u / g) % 40, np.floor(v / g), seed); l = v / h + (r - .5) * .8
-    c[m] = 5; c[m & (l > .62)] = 3; c[m & (l > .85)] = 4; c[m & (l < .22)] = 12
+TREE = (12, 5, 3, 8)                             # shadow, leaves, in the light, trunk
+
+
+def trees(u, v, d, c, l):
+    """whole trees behind what is there already, none cut off at the ends of the panel.  (middle, half width, height, 0 = round, 1 = fir)"""
+    free = c == 0
+    for n, (m, r, h, fir) in enumerate(l):
+        x = (u - m) / r; g = np.maximum(d, .22); e = (_hash(np.floor(u / g), np.floor(v / g), 7 + n) - .5) * .22; t = np.clip(v / h, 0, 1.2)
+        if fir: q = abs(x) - np.where(t < .12, 0, (1 - t) * (.72 + .42 * ((-t * 4.5) % 1))) + e * .3
+        else: a = h - r * .95; y = np.where(v > a, (v - a) / (r * .95), (v - a) / max(a - .9, .5)); q = x * x + y * y - 1 + e * 1.6
+        k = free & (v > .6) & (q < 0) & (abs(x) <= 1); s = _hash(np.floor(u / g), np.floor(v / g), 31 + n) * .5 + t * .55 - x * .22
+        c[free & (v >= 0) & (v <= .5 * h) & (abs(u - m) < np.maximum(.16, d * .6)) & (q >= 0)] = TREE[3]
+        c[k] = TREE[1]; c[k & (s > .58)] = TREE[2]; c[k & (s > .86)] = 4; c[k & (s < .34)] = TREE[0]
 
 
 def t_rail(u, v, d, c): rail(u, v, d, c)
@@ -61,15 +70,13 @@ def ads(u, v, d, c, l):
 def t_ads(u, v, d, c): ads(u, v, d, c, ((13, 6, 'MEGA'), (6, 10, 'APEX')))
 def t_barrier(u, v, d, c): barrier(u, v, d, c)
 def t_barrierf(u, v, d, c): barrier(u, v, d, c); fence(u, v, d, c, 3.2, 12)
-def t_hill(u, v, d, c): rail(u, v, d, c, 6, 7, 5); bushes(u, v, d, c, 4.6)
-def t_bank(u, v, d, c):
-    rail(u, v, d, c, 6, 7, 5); m = (v >= 0) & (v < 2.4) & (c == 0); r = _hash(np.floor(u / np.maximum(d, .3)) % 40, np.floor(v / np.maximum(d, .2)), 5)
-    c[m] = 4; c[m & (r > .72)] = 14; c[m & (r < .22)] = 3; c[m & (v > 2.25)] = 3
+def t_hill(u, v, d, c): rail(u, v, d, c, 6, 7, 5); trees(u, v, d, c, ((1.5, 1.45, 4.2, 0), (5.5, 1.45, 3.7, 0), (3.6, 1.5, 4.9, 0)))
+def t_bank(u, v, d, c): rail(u, v, d, c, 6, 7, 5); trees(u, v, d, c, ((1.4, 1.35, 2.2, 0), (5.6, 1.35, 2.0, 0), (3.5, 1.7, 2.45, 0)))
 def t_boards(u, v, d, c):
     barrier(u, v, d, c); m = (v > 1.9) & (v < 4.6) & (u % 4 > .25); k = np.floor(u / 4).astype(int) % 2; uu = u % 4
-    for i, (bg, fg, s) in enumerate(((6, 11, 'GO!'), (13, 6, 'OIL'))): q = m & (k == i); c[q] = bg; c[q & text(uu - .8, v - 2.5, s, 1.5) & (d < .4)] = fg
-    c[(v > 1.0) & (v < 1.95) & ((u % 4 - .8) % 2.4 < np.maximum(.15, d))] = 12; bushes(u, v, d, c, 2.6, 1.1, 3)
-def t_woods(u, v, d, c): barrier(u, v, d, c); bushes(u, v, d, c, 5.5, 0, 2)
+    for i, (bg, fg, s) in enumerate(((6, 11, 'GO!'), (13, 6, 'OIL'))): q = m & (k == i); c[q] = bg; c[q & text(uu - .7, v - 2.6, s, 1.2) & (d < .4)] = fg
+    c[(v > 1.0) & (v < 1.95) & ((u % 4 - .8) % 2.4 < np.maximum(.15, d))] = 12
+def t_woods(u, v, d, c): barrier(u, v, d, c); trees(u, v, d, c, ((1.2, 1.15, 4.9, 1), (4.6, 1.35, 4.4, 0), (2.8, 1.25, 5.9, 1), (10.4, 1.35, 4.6, 0), (13.8, 1.15, 5.2, 1), (12.2, 1.3, 5.8, 0)))
 def t_stand(u, v, d, c):
     rail(u, v, d, c); m = (v >= 1.05) & (v < 1.5); c[m] = 3
     m = (v >= 1.5) & (v < 4.6); g = np.maximum(d, .42); r = _hash(np.floor(u / g), np.floor(v / np.maximum(d, .5)), 3); row = ((v - 1.5) % .5) < .16
@@ -93,15 +100,13 @@ def t_seats(u, v, d, c):
 WALLS = [('RAIL', t_rail, 10.5, 1.1, 0, 1), ('RAILF', t_railf, 10.5, 3.1, 0, 1), ('ADS', t_ads, 10.5, 1.2, 0, 0), ('BARRIER', t_barrier, 12, 1.1, 1, 1),
          ('BARRIERF', t_barrierf, 12, 3.3, 1, 1), ('HILL', t_hill, 11, 5.1, 1, 1), ('BANK', t_bank, 11, 2.5, 1, 1), ('BOARDS', t_boards, 12, 4.7, 1, 1), ('WOODS', t_woods, 12, 6.1, 1, 1),
          ('STAND', t_stand, 14.5, 6.4, 0, 0), ('PITS', t_pits, 15, 6.0, 0, 0), ('SEATS', t_seats, 14, 5.9, 0, 1)]
-# a piece is 8 m long, from 24 m on also 16 m.  Side view for three distances from the camera sideways, and one for a wall coming across
-Z0 = [8 * 1.26 ** i for i in range(10)]
-SLOTS = [(z, 8.) for z in Z0[:7]] + [(z, 16.) for z in Z0[5:]]
-SIDE = [(5., 0.), (10., 0.), (16., 0.), (0., -.6)]        # (X at the near end, dX/dz)
-
-
-def width(slot, k):
-    """how far the piece reaches towards the middle of the screen"""
-    z, L = SLOTS[slot]; X, m = SIDE[k]; return F * (X / z - (X + m * L) / (z + L))
+# They are put up like the signs of the arcade games: single panels that face the rider, one every 8 or 16 m, in a few sizes.
+# What moves is the panels.  (width, where in the texture, texture of its own)  The last ones stand in turn with those of the plan
+UNIT = [(4.4, 0), (4.4, 0), (4, 0), (4, 0), (4.2, 0), (7, 0), (7, 0), (4, 0), (6, 0), (12, 0), (8, 0), (8, 0), (4, 4), (4, 4), (6, 9)] + [(8, 0)] * 3
+WALLS += [('ADS2',) + WALLS[2][1:], ('BOARDS2',) + WALLS[7][1:], ('WOODS2',) + WALLS[8][1:]] + [('END',) + WALLS[q][1:] for q in (9, 10, 11)]
+ALT = [0, 0, 12, 3, 3, 5, 6, 13, 14, 9, 10, 11, 2, 7, 8, 15, 16, 17]; ENDS = {9: 15, 10: 16, 11: 17}      # the first block of a row, with its end wall
+# ALT: what stands between two of them
+Z0 = [11 * 1.4 ** i for i in range(8)]
 
 
 def down(a):
@@ -116,25 +121,58 @@ def crop(o, ax, ay):
     ys, xs = np.nonzero(o); y0, x0 = ys.min(), xs.min(); return o[y0:ys.max() + 1, x0:xs.max() + 1], ax - x0, ay - y0
 
 
-def wall(n, slot, j, k):
-    """piece of wall n on the right hand side; anchor = foot of its near end.  A little longer than it is, so that the next
-    one always starts behind it.  None = never on the screen"""
-    name, tex, lat, top, pal, front = WALLS[n]; z, L = SLOTS[slot]; X0, m = SIDE[k]; t = np.tan(np.radians(ROLLS[j]))
-    if (k == 3 and not front) or (k == 0 and lat >= 14): return None
-    e = L * 1.05 + z * .03; pr = lambda X, y, zz: (X * F / zz + (CAMH - y) * F / zz * t, (CAMH - y) * F / zz - X * F / zz * t)
-    q = np.array([pr(X0 + m * l, y, z + l) for l in (0, e) for y in (0, top)]); x0, y0 = np.floor(q.min(0)) - 1; x1, y1 = np.ceil(q.max(0)) + 1; sx, sy = pr(X0, 0, z)
-    x1 = min(x1, 190 + (sx if k == 3 else 0)); y0 = max(y0, -100); y1 = min(y1, 130)
-    if x1 - x0 < 3 or y1 - y0 < 2: return None
+# Stands are not panels: the seats climb away from the track.  A block 16 m long, seen from the middle of the road: a hoarding along
+# the front, the slope full of people, the wall at the near end.  The pits are a box in the same way
+#         height of the front, how steep, width, texture of the front, of the slope, of the end
+def crowd(u, w, d, c, seats):
+    g = np.maximum(d, .5); r = _hash(np.floor(u / g), np.floor(w / np.maximum(d, .55)), 3)
+    if seats: c[:] = 6; c[np.floor(u / 4).astype(int) % 2 == 0] = 10; c[r > .70] = 3; c[r > .90] = 12
+    else: c[:] = 7; c[r > .40] = 6; c[r > .66] = 10; c[r > .78] = 12; c[r > .86] = 13; c[r > .93] = 3
+    c[(w % 1.1 < .22) & (d < .22)] = 3; c[abs(u % 8 - 4) < .35] = 7                        # steps between the rows, gangways
+
+
+def hoarding(u, v, d, c, l):
+    c[:] = 6
+    for i, (bg, t) in enumerate(l): m = (np.floor(u / 4).astype(int) % len(l) == i) & (v > .15) & (v < 1.45); c[m] = bg; c[m & text(u % 4 - .3, v - .4, t, .8) & (d < .3)] = 6        # on the left hand side only, so mirrored
+
+
+BLOCK = {'STAND': (1.6, .5, 7., lambda *a: hoarding(*a, ((13, 'MEGA'), (10, 'APEX'))), lambda *a: crowd(*a, 0)), 'SEATS': (1.6, .42, 6.5, lambda *a: hoarding(*a, ((13, ''), (12, ''))), lambda *a: crowd(*a, 1)),
+         'PITS': (5.2, 0, 6., lambda u, v, d, c: t_pits(u, v, d, c), None)}
+
+
+def block(n, i, j):
+    """anchor = near end of the front, on the ground"""
+    name, tex, X0, top, pal, front = WALLS[n]; closed = n in ENDS.values(); name = WALLS[{v: k for k, v in ENDS.items()}.get(n, n)][0]; h, sl, wd, ft, st = BLOCK[name]; z = Z0[i]; e = 16.6; t = np.tan(np.radians(ROLLS[j]))
+    pr = lambda X, y, zz: (X * F / zz + (CAMH - y) * F / zz * t, (CAMH - y) * F / zz - X * F / zz * t)
+    q = np.array([pr(X, y, zz) for zz in (z, z + e) for X, y in ((X0, 0), (X0, h), (X0 + wd, 0), (X0 + wd, h + sl * wd))]); x0, y0 = np.floor(q.min(0)) - 1; x1, y1 = np.ceil(q.max(0)) + 1
+    sx, sy = pr(X0, 0, z); x1 = max(min(x1, 200), x0 + 8); y0 = max(y0, -110); y1 = min(y1, 130)
     W, H = int(x1 - x0), int(y1 - y0); y, x = np.mgrid[0:H * SS, 0:W * SS]; x = (x + .5) / SS + x0; y = (y + .5) / SS + y0
-    X = (x - y * t) / (1 + t * t) / F; Y = (y + x * t) / (1 + t * t) / F; den = np.where(abs(X - m) < 1e-3, 1e-3, X - m); zz = (X0 - m * z) / den; u = zz - z; ok = (u >= 0) & (u < e)
-    zz = np.where(ok, zz, z); v = CAMH - Y * zz; d = np.maximum(zz / F, np.minimum(9., abs(zz / den) / F) * .5)
-    c = np.zeros(x.shape, np.uint8); tex(np.where(ok, u, 0.), np.where(ok, v, -9.), d, c); c[~ok] = 0; o = down(c)
-    if not o.any(): return None
-    return crop(o, sx - x0, sy - y0)
+    dx = (x - y * t) / (1 + t * t) / F; dy = (y + x * t) / (1 + t * t) / F; c = np.zeros(x.shape, np.uint8)
+    def put(m, tx, u, v, d):
+        if m.any(): b = np.zeros(int(m.sum()), np.uint8); tx(u[m], v[m], d[m], b); c[m] = b
+    if st:
+        den = dy + sl * dx; den = np.where(abs(den) < 1e-5, 1e-5, den); zz = (CAMH - h + sl * X0) / den; w = dx * zz - X0
+        put((zz >= z) & (zz < z + e) & (w >= 0) & (w < wd), st, zz - z, w, np.clip(zz, z, z + e) / F * 1.5)
+    zz = X0 / np.maximum(dx, 1e-4); v = CAMH - dy * zz; put((zz >= z) & (zz < z + e) & (v >= 0) & (v < h), ft, zz - z, v, np.clip(zz, z, z + e) / F * 1.6)
+    w = dx * z - X0; v = CAMH - dy * z; hh = h + sl * w; m = closed & (w >= 0) & (w < wd) & (v >= 0) & (v < hh); c[m] = 7; c[m & (v > hh - .3)] = 6; c[m & (v < hh - .3) & (v % 1.2 < .15)] = 3
+    return crop(down(c), sx - x0, sy - y0)
+
+
+def wall(n, i, j):
+    """panel n at distance i on the right hand side; anchor = foot of the end next to the road"""
+    name, tex, lat, top, pal, front = WALLS[n]; w, u0 = UNIT[n]; k = min(F / Z0[i], (4900 / (w * top)) ** .5)        # not more than can be fetched at once
+    if name in BLOCK or name == 'END': return block(n, i, j)
+    t = np.tan(np.radians(ROLLS[j]))
+    q = np.array([(x * k - y * k * t, -y * k - x * k * t) for x in (0, w) for y in (0, top)]); x0, y0 = np.floor(q.min(0)) - 1; x1, y1 = np.ceil(q.max(0)) + 1
+    x1 = min(x1, 190); y0 = max(y0, -110); y1 = min(y1, 130)
+    W, H = int(x1 - x0), int(y1 - y0); y, x = np.mgrid[0:H * SS, 0:W * SS]; x = (x + .5) / SS + x0; y = (y + .5) / SS + y0
+    u = (x - y * t) / (1 + t * t) / k; v = -(y + x * t) / (1 + t * t) / k; ok = (u >= 0) & (u < w); d = np.full(x.shape, 1 / k)
+    c = np.zeros(x.shape, np.uint8); tex(np.where(ok, u0 + w - u, 0.), np.where(ok, v, -9.), d, c); c[~ok] = 0
+    return crop(down(c), -x0, -y0)
 
 
 # ---- kerbs as in the arcade game: bars lying across, red and white in turn every 4 m, a pair in one drawing, far away two
-KERB = [(4.9 * 1.24 ** i, 'w') for i in range(4)] + [(5.2 * 1.25 ** i, 'rw') for i in range(8)] + [(16.5 * 1.25 ** i, 'rwrw') for i in range(8)]
+KERB = [(5.2 * 1.36 ** i, 'w') for i in range(3)] + [(5.4 * 1.36 ** i, 'rw') for i in range(5)] + [(17.5 * 1.36 ** i, 'rwrw') for i in range(6)]
 KERB_C = [-6., 0., 5., 10., 16.]                          # how far from the camera sideways, that is how much the others are set in
 
 

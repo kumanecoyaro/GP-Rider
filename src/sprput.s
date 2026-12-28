@@ -50,6 +50,14 @@ spr_put:
     bgt.s   2f
     moveq   #1,%d4                  /* x = 0 would mask the line */
 2:  move.w  %d4,(%a1)+
+    cmp.w   #448,%d4               /* beside the screen: no place in the table for it */
+    bge.s   4f
+    cmp.w   #97,%d4
+    bcs.s   4f
+    dbra    %d5,1b
+    bra     8f
+4:  subq.w  #8,%a1
+    subq.w  #1,%d3
     dbra    %d5,1b
 8:  move.w  %d3,spr_count
     move.l  %a1,spr_ptr
@@ -74,5 +82,13 @@ spr_put:
     bgt.s   6f
     moveq   #1,%d4
 6:  move.w  %d4,(%a1)+
+    cmp.w   #448,%d4               /* beside the screen: no place in the table for it */
+    bge.s   4f
+    cmp.w   #97,%d4
+    bcs.s   4f
+    dbra    %d5,5b
+    bra     8b
+4:  subq.w  #8,%a1
+    subq.w  #1,%d3
     dbra    %d5,5b
     bra     8b

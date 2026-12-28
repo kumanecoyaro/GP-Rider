@@ -20,23 +20,21 @@ extern const u16 game_pal[64], title_pal[64];
 #define FR_DOT 37
 #define FR_LAMP 39
 #define FR_STREAM 42                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */
-#define N_STREAM 3529
+#define N_STREAM 1605
 extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */
 #define SC_TREE 0
 #define SC_POLE 1
 #define SC_HUT 2
 #define SC_TOWER 3
 #define SC_MARKER 4
-extern const u16 wall_frame[];            /* [kind][roll][slot][side view], 0 = nothing to see */
-extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_w[];
+extern const u16 wall_frame[];            /* [kind][roll][size] */
+extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_alt[];
 extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];
 #define N_WROLL 5
-#define N_KERB 20
-#define KERB_PAIR 4
-#define KERB_FAR 12
-#define N_WSLOT 12
-#define N_WSIZE 10
-#define WLONG 5                  /* sizes from here on also exist 16 m long: slot + 2 */
+#define N_KERB 14
+#define KERB_PAIR 3
+#define KERB_FAR 8
+#define N_WSIZE 8
 #define N_OVERZ 9
 #define N_BRIDGEZ 10
 #define N_OVER 4

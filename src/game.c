@@ -9,10 +9,9 @@
 enum { ST_GRID, ST_RACE, ST_CRASH, ST_GOAL, ST_OVER };
 
 typedef struct { s32 pos, tot; s16  x, tx, v, skill, lean; u16 rank_seen; } Rider;
-typedef struct { s16 frame; } Slot;             /* bike frame currently in VRAM */
 
 static Rider rv[N_RIVAL];
-static Slot slot[RIVAL_SLOTS];
+
 static s32 ppos, ptot; static s16 plap, px;           /* player: distance, lap, lateral */
 static s16 lean, roll, shake;
 static u16 speed;                               /* km/h * 16 */
@@ -124,7 +123,6 @@ static void reset_race(void)
         r->x = r->tx = (i & 1) ? 700 : -700; r->v = 0; r->lean = 0; r->rank_seen = 0;
         r->skill = 208 + i * 4;                                 /* of 256, front runners are faster */
     }
-    for (i = 0; i < RIVAL_SLOTS; i++) slot[i].frame = -1;
     for (i = 0; i < N_LAPS; i++) lap_t[i] = 0;
     lap_cur = 0; lap_shown = 0; timer = 99; timer_sub = 0; points = 0; state = ST_GRID; st_timer = 0; tick = 0; pos_rank = 12;
     pframe_vram = needle_vram = 0xFFFF; pframe = 0; pflip = 0; offroad = 0; skid_t = 0; best_new = 0;
@@ -283,136 +281,10 @@ static void stream(u16 frame, u16 tile)
     tile_budget -= f->count * 32;
 }
 
-static const u16 rv_z[8] = { 1690, 2180, 2850, 3850, 5200, 7300, 10500, 65535 };
-static s16 traffic;                             /* machines on screen: the far road pieces give way to them */
-static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
-{   /* front = 1: machines nearer than the player */
-    static u8 used; static u16 zz[RIVAL_SLOTS], n; static Rider *who[RIVAL_SLOTS]; u16 i;
-    if (front)
-    {   /* collect the nearest ones, sorted */
-        used = 0; n = 0; Rider *r = rv;
-        for (i = 0; i < N_RIVAL; i++, r++)
-        {
-            s32 d = r->pos - cam;
-            if (d < -TRACK_LEN / 2) d += TRACK_LEN; else if (d > TRACK_LEN / 2) d -= TRACK_LEN;
-            if (d < 780 || d > 38000) continue;
-            u16 z = (u16) d; s16 j = n < RIVAL_SLOTS ? n++ : RIVAL_SLOTS;
-            while (j > 0 && zz[j - 1] > z) { if (j < RIVAL_SLOTS) { zz[j] = zz[j - 1]; who[j] = who[j - 1]; } j--; }
-            if (j < RIVAL_SLOTS) { zz[j] = z; who[j] = r; }
-        }
-    }
-    traffic = n;
-    for (i = 0; i < n; i++)
-    {
-        if (front ? zz[i] >= CAM_BACK : zz[i] < CAM_BACK) continue;
-        Rider *r = who[i]; u16 z = zz[i], sz = 0, s, k, id = r - rv; s16 x, y;
-        while (z > rv_z[sz]) sz++;
-        s16 l = r->lean, al = l < 0 ? -l : l;
-        u16 f = FR_RIVAL + sz * 3 + (al < 14 ? 0 : al < 44 ? 1 : 2);
-        /* prefer a slot that already holds this drawing */
-        s = 0xFFFF;
-        for (k = 0; k < RIVAL_SLOTS; k++) if (slot[k].frame == (s16) f) { s = k; break; }
-        if (s == 0xFFFF)
-        {
-            u16 need = frames[f].count * 32;
-            for (k = 0; k < RIVAL_SLOTS; k++) if (!(used & (1 << k))) { s = k; break; }
-            if (s == 0xFFFF) continue;
-            if (need <= tile_budget) { stream(f, T_RIVAL + s * RIVAL_TILES); slot[s].frame = f; }
-            else
-            {   /* no DMA time left: fall back on any drawing already loaded */
-                for (k = 0; k < RIVAL_SLOTS; k++) if (slot[k].frame >= 0) { s = k; break; }
-                if (k == RIVAL_SLOTS) continue;
-                f = slot[s].frame;
-            }
-        }
-        used |= 1 << s;
-        road_at(z); road_lat(r->x, &x, &y);
-        spr_add(f, T_RIVAL + s * RIVAL_TILES, x, y, A_PAL((id & 1) ? 3 : 2) | (l > 0 ? A_FLIP : 0));
-    }
-}
-
-static u16 pick(u16 z, const u16 *lim, u16 n) { u16 i = 0; while (i < n - 1 && z > lim[i]) i++; return i; }
-static const u16 kerb_z[7] = { 1980, 2720, 3800, 5400, 7700, 11400, 0 };
-static const u16 patch_z[6] = { 1850, 2620, 3700, 5400, 8000, 0 };
-
-static __attribute__((noinline)) void draw_kerbs(s32 cam)
-{
-    u16 b = (u16) divu16(cam, KERB_STEP), z = (u16) (KERB_STEP - (u16) (cam - mulu16(b, KERB_STEP))), n;
-    s16 x, y;
-    s16 vr = roll > 26 ? 2 : roll < -26 ? 0 : 1;
-    b++;
-    for (n = 0; n < 8; n++, b++, z += KERB_STEP)
-    {
-        if (z < 1000) continue;
-        u16 s = pick(z, kerb_z, 7), pal = (b & 1) ? A_PAL(2) : A_PAL(3);
-        s16 l, ly;
-        road_at(z); road_edges(&l, &ly, &x, &y);
-        if (x < 320) spr_add(FR_KERB + vr * 7 + s, T_SHEET, x, y, pal);
-        if (l > 0) spr_add(FR_KERB + (2 - vr) * 7 + s, T_SHEET, l, ly, pal | A_FLIP);
-    }
-}
-
-/* After Burner II's ground, with the sea exchanged for asphalt: dozens of pieces of road surface (bare grain, same
-   colours as the picture below, so they melt into it) rushing at the camera over the still road picture.  Each is one hardware sprite; nearest first, so the far ones give way. */
-typedef struct { u16 size, attr; s16 dx, dy; } Patch1;
-static Patch1 pat[2][24];                       /* [flipped][kind*12 + tilt*6 + size], SAT-ready */
-
-static void patches_init(void)
-{
-    u16 i;
-    for (i = 0; i < 24; i++)
-    {
-        const Frame *f = &frames[FR_PATCH + i]; const Piece *p = f->p; u16 t = T_SHEET + f->first + p->tile;
-        pat[0][i].size = pat[1][i].size = p->size; pat[0][i].dy = pat[1][i].dy = p->dy + 128;
-        pat[0][i].attr = t; pat[0][i].dx = p->dx + 128; pat[1][i].attr = t | A_FLIP; pat[1][i].dx = p->dxf + 128;
-    }
-}
-
-static __attribute__((noinline)) void draw_patches(s32 cam)
-{
-    u16 n, rows = traffic > 2 ? 8 : 11, cnt = spr_count, *sp = spr_ptr;
-    const Patch1 *set = pat[roll > 26];
-    if (roll < -26 || roll > 26) set += 6;
-    u16 b = (u16) (cam >> 10), z = 1024 - ((u16) cam & 1023); b++;               /* a row every 4 m, more than a frame's travel */
-
-#define ROT 0x1800                               /* upside down: a second drawing for free, same slope */
-#define PUT(q_, x_, y_, attr_) \
-        if ((u16) ((x_) + 14 * 8) < 348 * 8 && (y_) < 214 * 8 && cnt < 80) { \
-            *sp++ = ((y_) >> 3) + (q_)->dy; *sp++ = (q_)->size | ++cnt; *sp++ = (q_)->attr ^ (attr_); *sp++ = ((x_) >> 3) + (q_)->dx; }
-#define OFFS(lat_, dx_, dy_) dx_ = sh13(mul16(lat_, at_sc)); dy_ = -sh14(mul16(dx_, r_sin))
-
-    for (n = 0; n < rows; n++, b++, z += 1024)
-    {
-        if (z < 1200) continue;
-        u16 h = hash(b >= N_SEG * 2 ? b - N_SEG * 2 : b); s16 x, y, dx, dy, ex, ey;
-        const Patch1 *q = set + pick(z, patch_z, 6);
-        road_at(z);
-        OFFS((s16) (h & 511) - 1330, x, y); x += at_x; y += at_y;       /* one random start, ... */
-        OFFS(640, dx, dy);                                              /* ... then a random walk across by additions */
-        ex = dx >> 2; ey = dy >> 2;
-        PUT(q, x, y, (h & 0x200) ? ROT : 0);
-        x += dx; y += dy; if (h & 0x1000) { x += ex; y += ey; }
-        PUT(q, x, y, (h & 0x400) ? ROT : 0);
-        x += dx; y += dy; if (h & 0x2000) { x += ex; y += ey; }
-        PUT(q, x, y, (h & 0x800) ? ROT : 0);
-        x += dx; y += dy; if (h & 0x4000) { x -= ex; y -= ey; }
-        PUT(q, x, y, (h & 0x100) ? ROT : 0);
-        if (n < 8)                                                      /* the grass too */
-        {
-            s16 lat = 2200 + ((h >> 5) & 1023); if (h & 1) lat = -lat;
-            OFFS(lat, dx, dy); dx += at_x; dy += at_y; q += 12; PUT(q, dx, dy, A_PAL(1));
-        }
-    }
-#undef OFFS
-#undef PUT
-#undef ROT
-    spr_ptr = sp; spr_count = cnt;
-}
-
-/* Roadside objects come in some 30 sizes each (scen_frame[]).  The big ones are streamed from ROM into a pool of
+/* Rivals (3 teams) and the roadside objects (some 30 sizes each, scen_frame[]) are streamed from ROM into a pool of
  * 8-tile pages; whatever is not drawn in the current frame may be overwritten. */
 #define POOL_PAGES  ((VR_WINDOW / 32 - T_POOL) / 8)
-#define N_ENT       12
+#define N_ENT       16
 typedef struct { s16 frame; u16 page, n, stamp; } Ent;
 static Ent ent[N_ENT];
 static u16 page_stamp[POOL_PAGES];
@@ -459,6 +331,131 @@ found:
     return e;
 }
 
+/* out of transfer time: the closest drawing of lo..hi that is still in the pool */
+static Ent *pool_near(u16 f, u16 lo, u16 hi)
+{
+    u16 i, best = 0xFFFF; Ent *e = ent, *b = NULL;
+    for (i = 0; i < N_ENT; i++, e++)
+    {
+        if (e->frame < (s16) lo || e->frame > (s16) hi) continue;
+        u16 d = e->frame > (s16) f ? e->frame - f : f - e->frame; if (d < best) { best = d; b = e; }
+    }
+    if (b) { b->stamp = tick; for (i = 0; i < b->n; i++) page_stamp[b->page + i] = tick; }
+    return b;
+}
+
+static const u16 rv_z[8] = { 1690, 2180, 2850, 3850, 5200, 7300, 10500, 65535 };
+static s16 traffic;                             /* machines on screen: the far road pieces give way to them */
+static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
+{   /* front = 1: machines nearer than the player */
+    static u16 zz[RIVAL_SLOTS], n; static Rider *who[RIVAL_SLOTS]; u16 i;
+    if (front)
+    {   /* collect the nearest ones, sorted */
+        n = 0; Rider *r = rv;
+        for (i = 0; i < N_RIVAL; i++, r++)
+        {
+            s32 d = r->pos - cam;
+            if (d < -TRACK_LEN / 2) d += TRACK_LEN; else if (d > TRACK_LEN / 2) d -= TRACK_LEN;
+            if (d < 780 || d > 38000) continue;
+            u16 z = (u16) d; s16 j = n < RIVAL_SLOTS ? n++ : RIVAL_SLOTS;
+            while (j > 0 && zz[j - 1] > z) { if (j < RIVAL_SLOTS) { zz[j] = zz[j - 1]; who[j] = who[j - 1]; } j--; }
+            if (j < RIVAL_SLOTS) { zz[j] = z; who[j] = r; }
+        }
+    }
+    traffic = n;
+    for (i = 0; i < n; i++)
+    {
+        if (front ? zz[i] >= CAM_BACK : zz[i] < CAM_BACK) continue;
+        Rider *r = who[i]; u16 z = zz[i], sz = 0, id = r - rv; s16 x, y;
+        while (z > rv_z[sz]) sz++;
+        s16 l = r->lean, al = l < 0 ? -l : l;
+        u16 team = FR_RIVAL + (id % 3) * 24, f = team + sz * 3 + (al < 12 ? 0 : al < 38 ? 1 : 2);     /* red, yellow, green */
+        Ent *e = pool_get(f, 0x7FFF);
+        if (!e) e = pool_near(f, team, team + 23);
+        if (!e) continue;
+        road_at(z); road_lat(r->x, &x, &y);
+        spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (l > 0 ? A_FLIP : 0));
+    }
+}
+
+static u16 pick(u16 z, const u16 *lim, u16 n) { u16 i = 0; while (i < n - 1 && z > lim[i]) i++; return i; }
+static const u16 kerb_z[7] = { 1980, 2720, 3800, 5400, 7700, 11400, 0 };
+static const u16 patch_z[6] = { 1850, 2620, 3700, 5400, 8000, 0 };
+
+static __attribute__((noinline)) void draw_kerbs(s32 cam)
+{
+    u16 b = (u16) divu16(cam, KERB_STEP), z = (u16) (KERB_STEP - (u16) (cam - mulu16(b, KERB_STEP))), n;
+    s16 x, y;
+    s16 vr = roll > 26 ? 2 : roll < -26 ? 0 : 1;
+    b++;
+    for (n = 0; n < 8; n++, b++, z += KERB_STEP)
+    {
+        if (z < 1000) continue;
+        u16 s = pick(z, kerb_z, 7), pal = (b & 1) ? A_PAL(2) : A_PAL(3);
+        s16 l, ly;
+        road_at(z); road_edges(&l, &ly, &x, &y);
+        if (x < 320) spr_add(FR_KERB + vr * 7 + s, T_SHEET, x, y, pal);
+        if (l > 0) spr_add(FR_KERB + (2 - vr) * 7 + s, T_SHEET, l, ly, pal | A_FLIP);
+    }
+}
+
+/* After Burner II's ground, with the sea exchanged for asphalt: dozens of pieces of road surface (bare grain, same
+   colours as the picture below, so they melt into it) rushing at the camera over the still road picture.  Each is one hardware sprite; nearest first, so the far ones give way. */
+typedef struct { u16 size, attr; s16 dx, dy; } Patch1;
+static Patch1 pat[2][24];                       /* [flipped][kind*12 + tilt*6 + size], SAT-ready */
+
+static void patches_init(void)
+{
+    u16 i;
+    for (i = 0; i < 24; i++)
+    {
+        const Frame *f = &frames[FR_PATCH + i]; const Piece *p = f->p; u16 t = T_SHEET + f->first + p->tile;
+        pat[0][i].size = pat[1][i].size = p->size; pat[0][i].dy = pat[1][i].dy = p->dy + 128;
+        pat[0][i].attr = t; pat[0][i].dx = p->dx + 128; pat[1][i].attr = t | A_FLIP; pat[1][i].dx = p->dxf + 128;
+    }
+}
+
+static __attribute__((noinline)) void draw_patches(s32 cam)
+{
+    u16 n, rows = traffic > 2 ? 6 : 11, cnt = spr_count, *sp = spr_ptr;
+    const Patch1 *set = pat[roll > 26];
+    if (roll < -26 || roll > 26) set += 6;
+    u16 b = (u16) (cam >> 10), z = 1024 - ((u16) cam & 1023); b++;               /* a row every 4 m, more than a frame's travel */
+
+#define ROT 0x1800                               /* upside down: a second drawing for free, same slope */
+#define PUT(q_, x_, y_, attr_) \
+        if ((u16) ((x_) + 14 * 8) < 348 * 8 && (y_) < 214 * 8 && cnt < 80) { \
+            *sp++ = ((y_) >> 3) + (q_)->dy; *sp++ = (q_)->size | ++cnt; *sp++ = (q_)->attr ^ (attr_); *sp++ = ((x_) >> 3) + (q_)->dx; }
+#define OFFS(lat_, dx_, dy_) dx_ = sh13(mul16(lat_, at_sc)); dy_ = -sh14(mul16(dx_, r_sin))
+
+    for (n = 0; n < rows; n++, b++, z += 1024)
+    {
+        if (z < 1200) continue;
+        u16 h = hash(b >= N_SEG * 2 ? b - N_SEG * 2 : b); s16 x, y, dx, dy, ex, ey;
+        const Patch1 *q = set + pick(z, patch_z, 6);
+        road_at(z);
+        OFFS((s16) (h & 511) - 1330, x, y); x += at_x; y += at_y;       /* one random start, ... */
+        OFFS(640, dx, dy);                                              /* ... then a random walk across by additions */
+        ex = dx >> 2; ey = dy >> 2;
+        PUT(q, x, y, (h & 0x200) ? ROT : 0);
+        x += dx; y += dy; if (h & 0x1000) { x += ex; y += ey; }
+        PUT(q, x, y, (h & 0x400) ? ROT : 0);
+        x += dx; y += dy; if (h & 0x2000) { x += ex; y += ey; }
+        PUT(q, x, y, (h & 0x800) ? ROT : 0);
+        x += dx; y += dy; if (h & 0x4000) { x -= ex; y -= ey; }
+        PUT(q, x, y, (h & 0x100) ? ROT : 0);
+        if (n < 8)                                                      /* the grass too */
+        {
+            s16 lat = 2200 + ((h >> 5) & 1023); if (h & 1) lat = -lat;
+            OFFS(lat, dx, dy); dx += at_x; dy += at_y; q += 12; PUT(q, dx, dy, A_PAL(1));
+        }
+    }
+#undef OFFS
+#undef PUT
+#undef ROT
+    spr_ptr = sp; spr_count = cnt;
+}
+
 static const u16 scen_w[5] = { 1280, 1024, 1024, 590, 565 };    /* real size, 1/256 m */
 static const u8 scen_max[5] = { 73, 80, 80, 55, 55 };
 
@@ -470,17 +467,8 @@ static __attribute__((noinline)) void put_scenery(u16 kind, s16 x, s16 y, u16 at
     {
         const Frame *q = &frames[f];
         if (x + q->r <= 0 || x - q->r >= 320 || y + q->up >= BAR_LINE || y + q->dn <= 16) return;
-        Ent *e = pool_get(f, tab[16]), *b = e;
-        if (!b)
-        {   /* out of transfer time: the nearest size still in the pool, else the largest resident one */
-            u16 i, best = 99;
-            for (i = 0, e = ent; i < N_ENT; i++, e++)
-            {
-                if (e->frame < (s16) tab[16] || e->frame > (s16) tab[80]) continue;
-                u16 d = e->frame > (s16) f ? e->frame - f : f - e->frame; if (d < best) { best = d; b = e; }
-            }
-            if (b) { b->stamp = tick; for (i = 0; i < b->n; i++) page_stamp[b->page + i] = tick; }
-        }
+        Ent *b = pool_get(f, tab[16]);
+        if (!b) b = pool_near(f, tab[16], tab[80]);                             /* else the largest resident one */
         if (b) { f = b->frame; t = T_POOL + b->page * 8; } else { f = tab[14]; t = T_SHEET; }
     }
     else t = T_SHEET;
@@ -579,6 +567,7 @@ static __attribute__((noinline)) void draw_player(void)
         if (st_timer >= 44 && (tick & 2)) return;               /* blinking back to life */
     }
     else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 3) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
+    else if (f == 5 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 2) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
     if (f + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + f, T_PLAYER); pframe_vram = f + FR_PLAYER; }
     spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
 }

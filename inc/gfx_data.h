@@ -9,7 +9,7 @@ extern const Frame frames[];
 extern const u16 game_pal[64];
 #define FR_PLAYER 112
 #define FR_RIVAL 118
-#define FR_NEEDLE 142
+#define FR_NEEDLE 190
 #define FR_KERB 0
 #define FR_PATCH 21
 #define FR_HILL 95
@@ -43,8 +43,8 @@ extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, ba
 #define N_PLANE_TILES 95
 #define N_FONT_TILES 182
 #define N_SHEET_TILES 654
-#define N_TITLE_TILES 404
-#define PLAYER_TILES 68
-#define RIVAL_TILES 50
+#define N_TITLE_TILES 377
+#define PLAYER_TILES 88
+#define RIVAL_TILES 66
 #define NEEDLE_TILES 6
 #endif

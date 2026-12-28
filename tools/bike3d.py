@@ -2,16 +2,23 @@
 quantised straight to Mega Drive palette indices.  All art is original."""
 import numpy as np
 
-# shared palette indices (PAL2 = player / red, PAL3 = rival / purple)
-BLK, TYR, GRY, LGT, WHT, SDK, SUT, ORG, YDK, YEL, NVY, BLU, SKY, STL = range(1, 15)
 BAYER = np.array([[0, 2], [3, 1]]) / 4.0 + 0.125
+BLK, TYR, GRY, LGT, WHT = range(1, 6)            # the same in both palettes
 
-# material -> ramp of palette indices from shadow to highlight
-RAMP = dict(
-    tyre=[BLK, BLK, BLK, TYR, GRY], metal=[TYR, GRY, LGT, WHT], dark=[BLK, TYR, TYR],
-    white=[GRY, LGT, WHT, WHT, WHT], red=[SDK, SDK, SUT, SUT, ORG], yellow=[YDK, YEL, YEL, YEL],
-    navy=[BLK, NVY, NVY, BLU], blue=[NVY, BLU, BLU, SKY], visor=[BLK, NVY], lamp=[SUT, ORG])
-MATS = list(RAMP)
+# part of the model -> ramp of palette indices from shadow to highlight, one table per livery
+BASE = dict(tyre=[BLK, BLK, BLK, TYR, GRY], metal=[TYR, GRY, LGT, WHT], dark=[BLK, TYR, TYR])
+W_ = [GRY, LGT, WHT, WHT, WHT]
+# palette 2: blue machine; leathers navy / white with a gold and a red band (late 80s Rothmans colours, no lettering)
+NVD, NVY, BL1, BL2, SKY, GO1, GO2, RHI, RED, RDK = range(6, 16)
+NAVY, BLUE, GOLD, RED_ = [NVD, NVD, NVY, NVY, BL1], [NVY, BL1, BL1, BL2, SKY], [GO1, GO2, GO2, GO2], [RDK, RED, RED, RHI]
+LIV = dict(P=dict(BASE, lamp=[RED, RHI], visor=[BLK, NVY], fair=BLUE, fair2=W_, tank=BLUE, stripe=GOLD, hump=NAVY, torso=W_, yoke=NAVY,
+                  band1=GOLD, band2=RED_, helmet=W_, helmet2=NAVY, leg=NAVY, seat=NAVY, knee=RED_, shin=W_, arm=W_, sleeve=NAVY, glove=NAVY))
+# palette 3: red, yellow and green teams share one palette
+for n_, d_, m_ in (('RR', 6, 7), ('RY', 8, 9), ('RG', 10, 11)):
+    C = [d_, d_, m_, m_, m_]; K = [BLK, TYR, TYR, GRY]
+    LIV[n_] = dict(BASE, lamp=[6, 7], visor=[BLK, TYR], fair=C, fair2=W_, tank=C, stripe=W_, hump=K, torso=C, yoke=C, band1=W_, band2=W_,
+                   helmet=C, helmet2=W_, leg=K, seat=K, knee=W_, shin=C, arm=C, sleeve=C, glove=K)
+MATS = list(LIV['P'])
 
 
 def cap(p, a, b, r0, r1=None):
@@ -20,6 +27,12 @@ def cap(p, a, b, r0, r1=None):
     pa, ba = p - a, b - a
     h = np.clip((pa @ ba) / (ba @ ba), 0, 1)
     return np.linalg.norm(pa - h[..., None] * ba, axis=-1) - (r0 + (r1 - r0) * h)
+
+
+def band(p, a, b, r0, r1, h0, h1, fat=.007):
+    """the part h0..h1 of a capsule as a slightly raised ring: stripes and colour splits"""
+    a, b = np.array(a, float), np.array(b, float); n = np.linalg.norm(b - a); t = (p - a) @ (b - a) / n
+    return np.maximum(cap(p, a, b, r0, r1) - fat, np.abs(t - (h0 + h1) / 2 * n) - (h1 - h0) / 2 * n)
 
 
 def box(p, c, s, r, pitch=0.0):
@@ -43,57 +56,64 @@ def wheel(p, c, R, w, r):
     return np.linalg.norm(np.maximum(d, 0), axis=-1) + np.minimum(d.max(-1), 0) - r
 
 
-def scene(p, hang, tuck):
-    """hang: 0..1 how far the rider hangs off to -x (left)"""
+def scene(p, hang, tuck, steer=0.0):
+    """hang: 0..1 how far the rider hangs off to -x (left), steer: front wheel angle"""
     L = []
     add = lambda m, d: L.append((MATS.index(m), d))
     # --- machine
     add('tyre', wheel(p, (0, .33, 0), .33, .125, .10))
     add('metal', wheel(p, (0, .33, 0), .17, .14, .02))
-    add('tyre', wheel(p, (0, .31, 1.40), .31, .07, .06))
+    q = p - np.array([0, .31, 1.40]); c, s_ = np.cos(steer), np.sin(steer)
+    q = np.stack([q[..., 0] * c - q[..., 2] * s_, q[..., 1], q[..., 0] * s_ + q[..., 2] * c], -1)
+    add('tyre', wheel(q, (0, 0, 0), .31, .07, .06)); add('metal', wheel(q, (0, 0, 0), .20, .075, .02))
     for s in (-1, 1):
         add('metal', cap(p, (s * .165, .36, .0), (s * .15, .48, .55), .035))
         add('metal', cap(p, (s * .215, .62, -.12), (s * .16, .42, .55), .062, .05))
         add('dark', cap(p, (s * .215, .625, -.19), (s * .215, .625, -.13), .045))
         add('metal', cap(p, (s * .12, .95, .95), (s * .37, .98, .92), .022))
     add('dark', box(p, (0, .62, .30), (.11, .16, .2), .04))
-    add('red', box(p, (0, .62, .95), (.25, .30, .42), .12))
-    add('white', box(p, (0, .40, .9), (.22, .10, .36), .07))
-    add('yellow', box(p, (0, .86, .72), (.20, .09, .28), .07))
-    add('red', box(p, (0, .90, .16), (.145, .075, .30), .05, -.22))
-    add('yellow', box(p, (0, .985, .08), (.125, .045, .20), .035, -.22))
-    add('white', box(p, (0, .885, -.115), (.10, .055, .03), .02, -.2))
+    add('fair', box(p, (0, .66, .95), (.25, .27, .42), .12))
+    add('stripe', box(p, (0, .53, .95), (.252, .022, .40), .02))
+    add('fair2', box(p, (0, .40, .9), (.23, .11, .38), .07))
+    add('tank', box(p, (0, .86, .72), (.20, .09, .28), .07))
+    add('fair', box(p, (0, .90, .16), (.145, .075, .30), .05, -.22))
+    add('stripe', box(p, (0, .865, .15), (.151, .014, .27), .012, -.22))
+    add('fair', box(p, (0, .985, .08), (.125, .045, .20), .035, -.22))
+    add('fair2', box(p, (0, .885, -.115), (.10, .055, .03), .02, -.2))
     add('lamp', box(p, (0, .80, -.05), (.055, .022, .05), .015))
-    add('red', box(p, (0, 1.02, 1.30), (.20, .14, .18), .09))
+    add('fair', box(p, (0, 1.02, 1.30), (.20, .14, .18), .09))
     # --- rider
     hx = -.21 * hang
     hip = np.array([hx, 1.04, .22]); sh = np.array([hx * 1.45, 1.36 - .06 * tuck, .66])
-    add('white', cap(p, hip + [0, .03, .02], sh + [0, -.02, 0], .185, .20))
-    add('red', cap(p, hip + [0, -.01, -.03], hip + [0, .02, .06], .175))
-    add('blue', ell(p, sh + [0, .06, -.10], (.10, .13, .12)))          # hump
+    ta, tb = hip + [0, .03, .02], sh + [0, -.02, 0]
+    add('torso', cap(p, ta, tb, .185, .20))
+    add('band1', band(p, ta, tb, .185, .20, .30, .42)); add('band2', band(p, ta, tb, .185, .20, .42, .56)); add('yoke', band(p, ta, tb, .185, .20, .56, 1.6))
+    add('seat', cap(p, hip + [0, -.01, -.03], hip + [0, .02, .06], .175))
+    add('hump', ell(p, sh + [0, .06, -.10], (.10, .13, .12)))
     head = sh + [hx * .25, .16, .17]
-    add('white', ell(p, head, (.135, .15, .155)))
-    add('red', ell(p, head + [0, .035, -.012], (.05, .135, .16)))
+    add('helmet', ell(p, head, (.135, .15, .155)))
+    add('helmet2', ell(p, head + [0, .035, -.012], (.05, .135, .16)))
     add('visor', ell(p, head + [0, -.02, .06], (.142, .055, .12)))
     for s in (-1, 1):
         inn = hang if s < 0 else 0.0
         knee = np.array([s * (.29 + .30 * inn) + hx * .5, .84 - .20 * inn, .56 - .05 * inn])
         foot = np.array([s * .235, .50, .16])
-        add('navy' if s < 0 else 'navy', cap(p, hip + [s * .11, -.05, .02], knee, .115, .085))
-        add('red', ell(p, knee + [s * .035, 0, -.005], (.07, .085, .085)))
-        add('white', cap(p, knee, foot + [0, .06, 0], .075, .06))
+        add('leg', cap(p, hip + [s * .11, -.05, .02], knee, .115, .085))
+        add('knee', ell(p, knee + [s * .035, 0, -.005], (.07, .085, .085)))
+        add('shin', cap(p, knee, foot + [0, .06, 0], .075, .06))
+        add('band2', band(p, knee, foot + [0, .06, 0], .075, .06, .45, .62)); add('band1', band(p, knee, foot + [0, .06, 0], .075, .06, .62, .75))
         add('dark', cap(p, foot + [0, .02, -.05], foot + [0, -.04, .16], .06))
-        el = sh + np.array([s * .32 + hx * .15, -.23, .12]); hand = np.array([s * .32, 1.0, .90])
-        add('white', cap(p, sh + [s * .16, .02, 0], el, .092, .07))
-        add('red', cap(p, sh + [s * .17, .05, 0], sh + [s * .23, -.05, .03], .098, .09))
-        add('white', cap(p, el, hand, .065, .05))
-        add('dark', ell(p, hand, (.055, .05, .06)))
+        el = sh + np.array([s * .32 + hx * .15, -.23, .12]); hand = np.array([s * .32, 1.0, .90]); a0 = sh + [s * .16, .02, 0]
+        add('arm', cap(p, a0, el, .092, .07))
+        add('sleeve', band(p, a0, el, .092, .07, -1, .45)); add('band2', band(p, a0, el, .092, .07, .45, .62)); add('band1', band(p, a0, el, .092, .07, .62, .76))
+        add('arm', cap(p, el, hand, .065, .05))
+        add('glove', ell(p, hand, (.055, .05, .06)))
     m = np.array([a for a, _ in L]); d = np.stack([b for _, b in L], -1)
     return d, m
 
 
-def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, cx=None):
-    """-> uint8 (h, w) of palette indices; the tyre contact is at (cx, h-foot)"""
+def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, cx=None, liv=('P',)):
+    """-> one uint8 (h, w) of palette indices per livery; yaw > 0 points the nose at -x (into the lean); the tyre contact is at (cx, h-foot)"""
     cx = w / 2 if cx is None else cx
     W, H = w * ss, h * ss
     cam = np.array([0, 1.45, -4.2]); f = scale * ss * 4.2
@@ -103,7 +123,7 @@ def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, 
     D = np.stack([dx, dy, np.ones_like(dx)], -1)
     D /= np.linalg.norm(D, axis=-1, keepdims=True)
     c, s = np.cos(lean), np.sin(lean)           # positive lean = falls to -x
-    cy, sy = np.cos(yaw), np.sin(yaw)
+    cy, sy = np.cos(yaw), -np.sin(yaw)
 
     def tobike(P):
         x, y, z = P[..., 0], P[..., 1], P[..., 2]
@@ -114,7 +134,7 @@ def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, 
         return np.stack([x * c + y * s, -x * s + y * c + .02 * abs(s), z], -1)
 
     def dist(P):
-        d, m = scene(tobike(P), hang, hang)
+        d, m = scene(tobike(P), hang, hang, -yaw * .8)
         return d, m
 
     O = np.broadcast_to(cam, D.shape).reshape(-1, 3); DD = D.reshape(-1, 3)
@@ -140,32 +160,35 @@ def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, 
     ao = np.ones(len(DD)); q = dist(P[idx] + N[idx] * .07)[0].min(-1); ao[idx] = np.clip(.45 + q / .07 * .55, .3, 1)
     lum = np.clip(lum * ao, 0, .999).reshape(H, W); matg = mat.reshape(H, W); hitg = hit.reshape(H, W); tg = t.reshape(H, W)
     # to output pixels: majority material, mean luminance, small bayer dither
-    out = np.zeros((h, w), np.uint8)
     cov = hitg.reshape(h, ss, w, ss).mean((1, 3))
     cnt = np.stack([((matg == i) & hitg).reshape(h, ss, w, ss).sum((1, 3)) for i in range(len(MATS))])
     best = cnt.argmax(0)
     lb = np.where((matg == np.repeat(np.repeat(best, ss, 0), ss, 1)) & hitg, lum, 0).reshape(h, ss, w, ss).sum((1, 3)) / np.maximum(cnt.max(0), 1)
     yy, xx = np.mgrid[0:h, 0:w]
-    for i, mname in enumerate(MATS):
-        r = RAMP[mname]; sel = (best == i) & (cov >= .45)
-        lv = lb * len(r) + (BAYER[yy % 2, xx % 2] - .5) * .55
-        out[sel] = np.array(r)[np.clip(lv.astype(int), 0, len(r) - 1)][sel]
-    # dark crease where depth jumps
-    dep = np.where(hitg, tg, 9).reshape(h, ss, w, ss).min((1, 3)); inside = out > 0
-    if scale > 24:
-        for ax, sh in ((0, 1), (0, -1), (1, 1), (1, -1)):
-            nb = np.roll(dep, sh, ax); jump = inside & np.roll(inside, sh, ax) & (dep - nb > .13)
-            out[jump] = np.where(np.isin(out[jump], (TYR, BLK)), BLK, NVY if False else BLK)
-    if shadow:
-        gy = h - foot + max(1, scale * .015); rx = scale * (.36 + .30 * abs(s)); ry = max(1.0, scale * .055)
-        cxs = cx - s * scale * .38
-        e2 = ((xx - cxs) / rx) ** 2 + ((yy - gy) / ry) ** 2 <= 1
-        out[e2 & (out == 0)] = BLK
-    return out
+    res = []
+    for name in liv:
+        out = np.zeros((h, w), np.uint8)
+        for i, mname in enumerate(MATS):
+            r = LIV[name][mname]; sel = (best == i) & (cov >= .45)
+            lv = lb * len(r) + (BAYER[yy % 2, xx % 2] - .5) * .55
+            out[sel] = np.array(r)[np.clip(lv.astype(int), 0, len(r) - 1)][sel]
+        # dark crease where depth jumps
+        dep = np.where(hitg, tg, 9).reshape(h, ss, w, ss).min((1, 3)); inside = out > 0
+        if scale > 24:
+            for ax, sh in ((0, 1), (0, -1), (1, 1), (1, -1)):
+                nb = np.roll(dep, sh, ax); jump = inside & np.roll(inside, sh, ax) & (dep - nb > .13)
+                out[jump] = np.where(np.isin(out[jump], (TYR, BLK)), BLK, BLK)
+        if shadow:
+            gy = h - foot + max(1, scale * .015); rx = scale * (.36 + .30 * abs(s)); ry = max(1.0, scale * .055)
+            cxs = cx - s * scale * .38
+            e2 = ((xx - cxs) / rx) ** 2 + ((yy - gy) / ry) ** 2 <= 1
+            out[e2 & (out == 0)] = BLK
+        res.append(out)
+    return res
 
 
-PAL_PLAYER = ['000', '000', '222', '666', 'AAA', 'EEE', '008', '00E', '04E', '08A', '0CE', '600', 'C20', 'EA4', '00E', '008']
-PAL_RIVAL = ['000', '000', '222', '666', 'AAA', 'EEE', '406', '80A', 'A4C', '08A', '0CE', '204', '60C', 'A6E', 'EEE', '888']
+PAL_PLAYER = ['000', '000', '222', '666', 'AAA', 'EEE', '400', '822', 'C40', 'E82', 'EC6', '08A', '2CE', '44E', '00E', '008']
+PAL_RIVAL = ['000', '000', '222', '666', 'AAA', 'EEE', '008', '02E', '08C', '0EE', '060', '0C2', '622', '48E', 'EEE', '888']
 
 
 def rgb(p):  # MD "BGR" hex strings

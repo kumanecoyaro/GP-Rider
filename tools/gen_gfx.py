@@ -394,21 +394,22 @@ def main():
     with Pool(4) as p:
         jk = p.starmap_async(kerb, [(z, r) for r in KERB_ROLL for z in KERB_Z]); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
         # player: 9 lean steps streamed by DMA
-        pl = [(0, 0), (8, .1), (16, .35), (25, .65), (34, .9), (43, 1.0)]
-        rv_px = [44, 34, 26, 19.5, 14.5, 10.5, 7.5, 5]; rv_l = [(0, 0), (22, .55), (41, 1.0)]
-        jobs = [(144, 104, 52, np.radians(a), h, 3, 5, True, 0.0, 80) for a, h in pl]
+        # lean, body offset, tail slide: the further it leans the more the rear steps out
+        pl = [(0, 0, 0), (9, .1, 4), (18, .35, 10), (27, .65, 17), (36, .9, 24), (45, 1.0, 31)]
+        rv_px = [44, 34, 26, 19.5, 14.5, 10.5, 7.5, 5]; rv_l = [(0, 0, 0), (22, .55, 11), (42, 1.0, 25)]; teams = ('RR', 'RY', 'RG')
+        jobs = [(152, 104, 52, np.radians(a), h, 3, 5, True, np.radians(y), 88) for a, h, y in pl]
         for s in rv_px:
-            for a, h in rv_l: n = int(s * 2.4) + 8; jobs.append((n, n, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .09)), True, 0.0, n / 2 + s * .2))
-        jobs.append((176, 176, 104, np.radians(38), .95, 3, 12, True, 0.0, 124))        # title screen
+            for a, h, y in rv_l: n = int(s * 2.7) + 8; jobs.append((n, n, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .09)), True, np.radians(y), n / 2 + s * .35, teams))
+        jobs.append((176, 176, 88, np.radians(38), .95, 3, 12, True, np.radians(18), 132))        # title screen
         # ray-marching is the slow part: cache it on (model source, job list)
         key = hashlib.sha1(open(B.__file__, 'rb').read() + repr(jobs).encode()).hexdigest()[:16]
         cf = os.path.join(tempfile.gettempdir(), 'gprider_%s.pkl' % key)
         if os.path.exists(cf): R = pickle.load(open(cf, 'rb'))
         else: R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
-        ttl = title(R[-1]); krb, rp, bp = jk.get(), jr.get(), jb.get()
+        ttl = title(R[-1][0]); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet()
-    fr['PLAYER'] = [bikes.add(R[i], 80, 99) for i in range(len(pl))]
-    fr['RIVAL'] = [bikes.add(R[len(pl) + i], int(jobs[len(pl) + i][9]), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for i in range(len(rv_px) * 3)]
+    fr['PLAYER'] = [bikes.add(R[i][0], 88 - round(26 * np.sin(np.radians(pl[i][2]))), 99) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
+    fr['RIVAL'] = [bikes.add(R[len(pl) + i][t], int(jobs[len(pl) + i][9]), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
     fr['KERB'] = [sheet.add(*k_) for k_ in krb]
@@ -497,9 +498,9 @@ def main():
         pv = np.zeros((640, 1024, 3), np.uint8) + 70; R3 = [B.rgb(p_) for p_ in PALS]
         def blit(im, x, y, p_): v = pv[y:y + im.shape[0], x:x + im.shape[1]]; im = im[:v.shape[0], :v.shape[1]]; v[im > 0] = R3[p_][im][im > 0]
         x = 0
-        for i in range(6): blit(R[i][:, 32:], x, 0, 2); x += 112
+        for i in range(6): blit(R[i][0][:, 40:], x, 0, 2); x += 112
         x = 0
-        for i in range(24): blit(R[6 + i], x, 110, 3); x += R[6 + i].shape[1]
+        for i in range(24): blit(R[6 + i][i % 3 if i > 2 else 0], x, 110, 3); x += R[6 + i][0].shape[1]
         for j, r in enumerate(KERB_ROLL):
             x = 0
             for z in KERB_Z: im = kerb(z, r)[0]; blit(im[30:70], x - 80, 230 + j * 40, 2 + (j & 1)) if x else blit(im[30:70, 80:], 0, 230 + j * 40, 2); x += 130

@@ -16,10 +16,9 @@
 #define T_SHEET     (T_FONT + N_FONT_TILES)
 #define T_PLAYER    (T_SHEET + N_SHEET_TILES)
 #define T_NEEDLE    (T_PLAYER + PLAYER_TILES)
-#define RIVAL_SLOTS 4
-#define T_RIVAL     (T_NEEDLE + NEEDLE_TILES)
-#define T_POOL      (T_RIVAL + RIVAL_SLOTS * RIVAL_TILES)      /* roadside objects: all that is left */
-_Static_assert(T_POOL + 176 <= (VR_WINDOW / 32), "VRAM overflow");
+#define RIVAL_SLOTS 4                   /* rivals drawn at once */
+#define T_POOL      (T_NEEDLE + NEEDLE_TILES)       /* rivals and roadside objects: all that is left */
+_Static_assert(T_POOL + 360 <= (VR_WINDOW / 32), "VRAM overflow");
 
 /* ---- screen layout / camera (keep in step with tools/gen_gfx.py) ------- */
 #define TOP_LINE    56                  /* first road scanline  */

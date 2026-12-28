@@ -153,7 +153,7 @@ static __attribute__((noinline)) void move_player(void)
     /* gears */
     if (manual_box && state == ST_RACE) { if (PUSHED(BUTTON_UP) && gear < 6) gear++; if (PUSHED(BUTTON_DOWN) && gear > 1) gear--; }
     else { if (k > gear_top[gear] - 6 && gear < 6) gear++; else if (gear > 1 && k < gear_top[gear - 1] - 26) gear--; }
-    u16 want = 1200 + (u32) k * 11800 / gear_top[gear];
+    u16 want = 1200 + divu16(mulu16(k, 11800), gear_top[gear]);
     if (state == ST_GRID) want = (pad & (BUTTON_B | BUTTON_C)) ? 9000 + (rnd() & 1023) : 1500;
     if (want > 13400) want = 13400;
     rpm = (rpm * 3 + want) >> 2;
@@ -171,7 +171,7 @@ static __attribute__((noinline)) void move_player(void)
         if ((pad & BUTTON_A) && state == ST_RACE) acc = -78;
         if (offroad && k > 85) acc = -90;
         if (lean > 40 || lean < -40) acc -= 6;                  /* scrubbing speed in the corner */
-        acc -= (trk_slope[(u16) (ppos >> 11)] * 2 / 3) >> 7;              /* uphill drags, downhill pulls */
+        acc -= (s16) (mul16(trk_slope[(u16) (ppos >> 11)], 116) >> 15);              /* uphill drags, downhill pulls */
         s16 v = speed + acc; if (v < 0) v = 0; if (v > 292 * 16) v = 292 * 16; speed = v;
     }
     else if (state == ST_CRASH || state == ST_OVER) speed = speed > 60 ? speed - 60 : 0;
@@ -378,7 +378,7 @@ static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
         if (!e) e = pool_near(f, team, team + N_RIVAL_SIZE * 3 - 1);
         if (!e) continue;
         road_at(z); road_lat(r->x, &x, &y);
-        spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (l > 0 ? flip_of(e->frame) : 0));
+        spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (road_hidden(z) ? A_BEHIND : 0) | (l > 0 ? flip_of(e->frame) : 0));
     }
 }
 
@@ -397,7 +397,8 @@ static __attribute__((noinline)) void draw_kerbs(s32 cam)
         if (z < 1000) continue;
         u16 s = pick(z, kerb_z, 7), pal = (b & 1) ? A_PAL(2) : A_PAL(3);
         s16 l, ly;
-        road_at(z); road_edges(&l, &ly, &x, &y);
+        road_at(z); if (road_hidden(z)) continue;
+        road_edges(&l, &ly, &x, &y);
         if (x < 320) spr_add(FR_KERB + vr * 7 + s, T_SHEET, x, y, pal);
         if (l > 0) spr_add(FR_KERB + (2 - vr) * 7 + s, T_SHEET, l, ly, pal | A_FLIP);
     }
@@ -413,11 +414,16 @@ static void patches_init(void)
     u16 i;
     for (i = 0; i < 24; i++)
     {
-        const Frame *f = &frames[FR_PATCH + i]; const Piece *p = f->p; u16 t = T_SHEET + f->first + p->tile;
+        const Frame *f = &frames[FR_PATCH + i]; const Piece *p = f->p; u16 t = (T_SHEET + f->first + p->tile) | A_PRI;
         pat[0][i].size = pat[1][i].size = p->size; pat[0][i].dy = pat[1][i].dy = p->dy + 128;
         pat[0][i].attr = t; pat[0][i].dx = p->dx + 128; pat[1][i].attr = t | A_FLIP; pat[1][i].dx = p->dxf + 128;
     }
 }
+
+static u32 last_flip;                           /* vtimer then */
+#define VLINE (*(vu8*) 0xC00008)
+/* 30 fps have priority: is there just enough time left to finish this frame? */
+static inline u16 out_of_time(void) { u8 v; return vtimer != last_flip && (v = VLINE) >= 168 && v < 224; }
 
 static __attribute__((noinline)) void draw_patches(s32 cam)
 {
@@ -434,10 +440,11 @@ static __attribute__((noinline)) void draw_patches(s32 cam)
 
     for (n = 0; n < rows; n++, b++, z += 1024)
     {
+        if (cnt >= 80 || out_of_time()) break;                          /* only the farthest, least visible ones are missing then */
         if (z < 1200) continue;
         u16 h = hash(b >= N_SEG * 2 ? b - N_SEG * 2 : b); s16 x, y, dx, dy, ex, ey;
         const Patch1 *q = set + pick(z, patch_z, 6);
-        road_at(z);
+        road_at(z); if (road_hidden(z)) continue;
         OFFS((s16) (h & 511) - 1330, x, y); x += at_x; y += at_y;       /* one random start, ... */
         OFFS(640, dx, dy);                                              /* ... then a random walk across by additions */
         ex = dx >> 2; ey = dy >> 2;
@@ -488,8 +495,8 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
         if (z < 1300) continue;
         u8 ol = trk_left[seg], or = trk_right[seg];
         if (!(ol | or) && seg) continue;
-        road_at(z);
-        if (seg == 0)
+        road_at(z); u16 hid = road_hidden(z) ? A_BEHIND : 0;
+        if (seg == 0 && !hid)
         {   /* start / finish line */
             u16 s = z < 4200 ? 0 : z < 7000 ? 1 : z < 12000 ? 2 : 3; s16 k, st = s ? 512 : 420;
             for (k = -HALF_W + 256; k < HALF_W; k += st) { road_lat(k, &x, &y); spr_add(FR_CHECK + s, T_SHEET, x, y, A_PAL(1)); }
@@ -497,7 +504,7 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
         for (side = 0; side < 2; side++)
         {
             u8 o = side ? or : ol; if (!o) continue;
-            s16 lat; u16 at = A_PAL(1), kind;
+            s16 lat; u16 at = A_PAL(1) | hid, kind;
             switch (o)
             {
                 case 1:  lat = 3300 + (hash(seg) & 511); kind = 0; break;
@@ -516,16 +523,16 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
 
 static s16 yaw;                                  /* background pan */
 static __attribute__((noinline)) void draw_far(void)
-{   /* bushes sitting on the tilted horizon, clouds behind */
-    s16 i, vx = road_far_x();
-    s16 y0 = horizon_y, x0 = 160 - (s16) (((s32) GROUND_DY * r_sin) >> 14);
+{   /* bushes on the true horizon, clouds behind: all of it behind the ground */
+    s16 i;
+    s16 y0 = world_hy, x0 = 160 - (s16) (((s32) GROUND_DY * r_sin) >> 14);
     s16 t = (s16) (((s32) r_sin * 2) >> 7);      /* tan, 8 bits */
     s16 dip = ((t < 0 ? -t : t) >> 5) - 5;       /* no gap below them on the slope */
     for (i = 0; i < 8; i++)
     {
         s16 x = ((i * 64 + yaw + ((i & 3) * 9)) & 511) - 80;
-        if (x > 340 || (x > vx - 26 && x < vx + 26)) continue;
-        spr_add(FR_HILL + (i & 1), T_SHEET, x, y0 - (s16) (mul16(x - x0, t) >> 8) + dip, A_PAL(1));
+        if (x > 340) continue;
+        spr_add(FR_HILL + (i & 1), T_SHEET, x, y0 - (s16) (mul16(x - x0, t) >> 8) + dip, A_PAL(1) | A_BEHIND);
     }
     {   /* banks of cumulus put together from one drawing and its mirror image, streaks higher up */
         static const struct { s16 x, y, f; } sky[] = { { 0, 6, 0 }, { 30, 2, 2 }, { 62, 8, 0 }, { 250, 26, 1 }, { 300, 5, 2 }, { 334, 9, 0 }, { 410, 32, 1 }, { 455, 24, 3 } };
@@ -533,15 +540,17 @@ static __attribute__((noinline)) void draw_far(void)
         {
             s16 x = ((sky[i].x + (yaw >> 1)) & 511) - 80;
             if (x > 350) continue;
-            spr_add(FR_CLOUD + (sky[i].f & 1), T_SHEET, x, y0 - sky[i].y - (s16) (mul16(x - 160, t) >> 8), A_PAL(1) | (sky[i].f & 2 ? A_FLIP : 0));
+            spr_add(FR_CLOUD + (sky[i].f & 1), T_SHEET, x, y0 - sky[i].y - (s16) (mul16(x - 160, t) >> 8), A_PAL(1) | A_BEHIND | (sky[i].f & 2 ? A_FLIP : 0));
         }
     }
 }
 
 static __attribute__((noinline)) void draw_hud_sprites(void)
 {
+    /* nothing may cover the black bars at the top and the bottom: a sprite at x = 0 masks all others on its lines */
+    for (u16 q = 0; q < 2; q++) { s16 y = q ? BAR_LINE : 0; spr_raw(-127, y, SPRITE_SIZE(1, 2), T_PLANE); spr_raw(-128, y, SPRITE_SIZE(1, 2), T_PLANE); }
     char s[4]; u16 i, k = speed >> 4, seg = (u16) (ppos >> 11);
-    u16 nf = FR_NEEDLE + ((u32) rpm * 31 / 14000);
+    u16 nf = FR_NEEDLE + divu16(mulu16(rpm, 31), 14000);
     if (state == ST_GRID)
     {   /* starting lights */
         for (i = 0; i < 4; i++)
@@ -555,8 +564,8 @@ static __attribute__((noinline)) void draw_hud_sprites(void)
     if (needle_vram != 0xFFFF) spr_add(needle_vram, T_NEEDLE, 36, 182, 0);
     spr_add(FR_TACH, T_SHEET, 4, 150, 0);
     unum(s, k, 3);
-    for (i = 0; i < 3; i++) if (s[i] != ' ') spr_raw(70 + i * 9, 188, SPRITE_SIZE(1, 2), T_FONT + TI_FONT16 + (s[i] - '0') * 2);
-    spr_raw(99, 194, SPRITE_SIZE(3, 1), T_FONT + TI_KMH);
+    for (i = 0; i < 3; i++) if (s[i] != ' ') spr_raw(70 + i * 9, 188, SPRITE_SIZE(1, 2), (T_FONT + TI_FONT16 + (s[i] - '0') * 2) | A_PRI);
+    spr_raw(99, 194, SPRITE_SIZE(3, 1), (T_FONT + TI_KMH) | A_PRI);
     /* course map */
     if ((tick & 7) < 6) spr_add(FR_DOT, T_SHEET, 250 + trk_mapx[seg], 60 + trk_mapy[seg], 0);
     {   Rider *r = &rv[N_RIVAL - 1]; seg = (u16) (r->pos >> 11); spr_add(FR_DOT + 1, T_SHEET, 250 + trk_mapx[seg], 60 + trk_mapy[seg], 0); }
@@ -615,7 +624,6 @@ static __attribute__((noinline)) void draw_scene(void)
  * vblank.  Whoever holds the Z80 bus on that line costs the song a frame.  So nothing here touches the Z80 on that line,
  * and it is not stopped for DMA either (as DMA_flushQueue() would do, for the whole of vblank): it is told in
  * advance to keep off the cartridge and goes on playing out of its own RAM. */
-#define VLINE (*(vu8*) 0xC00008)
 #define Z80_BUSREQ (*(vu16*) 0xA11100)
 extern u16 busProtectSignalAddress;                             /* SGDK: the flag of the driver loaded now */
 void z80_int_passed(void) { u8 v; do v = VLINE; while (v >= 222 && v < 227); }
@@ -690,9 +698,8 @@ static u16 demo;
 
 void race_run(u16 manual)
 {
-    u32 last;
     demo = manual == 2; manual_box = manual == 1;
-    raster_init(); patches_init(); pool_init(); reset_race(); hud_init(); hud_update();
+    raster_init(); patches_init(); pool_init(); road_reset(); reset_race(); hud_init(); hud_update();
     PAL_setColors(0, palette_black, 64, CPU);
     video_common();
     VDP_loadTileData((u32*) plane_tiles, T_PLANE, N_PLANE_TILES, DMA);
@@ -709,7 +716,7 @@ void race_run(u16 manual)
     PAL_setColors(0, game_pal, 64, CPU);
     raster_start();
     VDP_setEnable(TRUE);
-    last = vtimer; dbg_frames = dbg_late = 0;
+    last_flip = vtimer; dbg_frames = dbg_late = 0;
 
     while (TRUE)
     {
@@ -742,7 +749,7 @@ void race_run(u16 manual)
         {   /* pause */
             engine_off(); XGM2_pause(); put16(16, 5, "PAUSE", CH16W, TI_FONT16W);
             do { VDP_waitVSync(); commit(); pad_old = pad; pad = JOY_readJoypad(JOY_1); } while (!PUSHED(BUTTON_START));
-            put16(16, 5, "     ", CH16W, TI_FONT16W); XGM2_resume(); last = vtimer;
+            put16(16, 5, "     ", CH16W, TI_FONT16W); XGM2_resume(); last_flip = vtimer;
         }
         move_player();
         move_rivals();
@@ -753,17 +760,17 @@ void race_run(u16 manual)
 
         /* 30 fps lock: flip on the 2nd vblank after the previous flip */
         dbg_frames++;
-        if (vtimer - last >= 2) dbg_late++;
+        if (vtimer - last_flip >= 2) dbg_late++;
         prepare();
-        while (vtimer - last < 1);
+        while (vtimer - last_flip < 1);
         snd_ok = 0;                                     /* the next vblank is for the transfers */
         u16 off = 0;
         do
         {
             u32 t = vtimer;
-            while (vtimer == t) if (!off && VLINE >= 212 && VLINE < 222 && t + 1 - last >= 2) { z80_keep_off(1); off = 1; }
-        } while (vtimer - last < 2);
-        last = vtimer;
+            while (vtimer == t) if (!off && VLINE >= 212 && VLINE < 222 && t + 1 - last_flip >= 2) { z80_keep_off(1); off = 1; }
+        } while (vtimer - last_flip < 2);
+        last_flip = vtimer;
         commit();
         snd_ok = 1;
         if ((state == ST_GOAL && (st_timer > 300 || (st_timer > 90 && PUSHED(BUTTON_START)))) || (state == ST_OVER && st_timer > 150)) break;

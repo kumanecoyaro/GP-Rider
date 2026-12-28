@@ -40,6 +40,7 @@ road_at_asm:
     muls.w  %d3,%d2
     lsl.l   #3,%d2
     swap    %d2                     /* Y */
+    move.w  %d2,at_up
     muls.w  %d3,%d1
     cmp.l   #8192000,%d1            /* clamp X to +-8000 */
     ble.s   3f

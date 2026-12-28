@@ -4,8 +4,13 @@
 
 #define GRID 31                                         /* 8 m steps -> 248 m */
 #define NS   13
+static s16 samp_y[NS]; s16 road_crest[NS + 1];     /* height of the road on the screen; the highest point so far, 1/8 px */
+__attribute__((externally_visible, used)) s16 at_up;     /* road_at(): the same for that distance */
+const u8 road_near[32] = { 0, 3, 5, 6, 7, 8, 8, 9, 9, 9, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12, 12, 12, 12, 13, 13 };        /* samples up to z >> 11 */
 
-__attribute__((externally_visible, used)) s16 r_sin; s16 horizon_y; static s16 road_hy;      /* top of the ground as drawn, and the horizon the road is projected with */
+__attribute__((externally_visible, used)) s16 r_sin; s16 horizon_y; s16 world_hy; static s16 road_hy;      /* top of the ground as drawn, the true horizon, and eye level along the road */
+static s16 pitch; static u16 pitch_ok;           /* camera pitch, slope * 8 */
+#define PITCH_DOWN 540                          /* the horizon must not go up behind the score */
 u16 cam_seg;
 __attribute__((externally_visible, used)) s16 gx[GRID + 1], gy[GRID + 1];       /* 1/32 m */
 static s16 cam_x; __attribute__((externally_visible, used)) s16 pivot_x;
@@ -22,7 +27,6 @@ SM(4.6), SM(6.0), SM(8.0), SM(11.0), SM(15.0), SM(20.0), SM(28.0),
 __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
 {
     u16 seg = (u16) (pos >> 11), f = ((u16) pos >> 3) & 255, k;
-    s32 avg;
 
     cam_seg = seg; cam_x = camx;
     r_sin = roll * ROLL_TAN;                            /* tan, 2.14: 64 -> 23.6 deg */
@@ -49,20 +53,29 @@ __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
               [ox] "+a" (ox), [oy] "+a" (oy), [pc] "+a" (pc), [ps] "+a" (ps)
             : [f] "d" (f) : "cc", "memory");
     }
-    /* keep the far end of the road on the horizon, remember the overall pitch */
-    avg = div16(gy[GRID] * 128L, GRID);
-    s16 g = 0, *oy = gy + 1;
-    for (k = GRID; k; k--) { g += (s16) avg; *oy++ -= g >> 7; }
-    horizon_y = HORIZON + bump - (s16) (avg >> 7);                  /* climbs rise up in front, descents drop away */
-    road_hy = horizon_y; at_hy = horizon_y << 3; at_camx = camx;
-    {   /* where the road climbs above the horizon there is a hill under it: the ground comes up that far */
-        s16 top = 0, i;
-        for (i = 5; i < NS; i++)
+    /* The camera pitches with the machine: it looks along the road it is standing on, a moment late.  So a climb ends in
+     * a crest with nothing but sky behind it, from the top of a hill the road drops out of sight, and going down
+     * it lies open far ahead.  The horizon is where it is in the world: low while climbing, high going down. */
+    {
+        const s16 *ps = trk_slope + seg; s16 want = ps[0] + (s16) (mul16(ps[1] - ps[0], f) >> 8), g = 0, *oy = gy + 1, top, i;
+        if (!pitch_ok) { pitch = want << 3; pitch_ok = 1; }
+        pitch += ((want << 3) - pitch) >> 3;
+        s16 p = pitch >> 3; if (p < -PITCH_DOWN) p = -PITCH_DOWN;
+        for (k = GRID; k; k--) { g += p; *oy++ -= g >> 4; }
+        road_hy = HORIZON + bump; world_hy = road_hy + (p >> 4);
+        top = 32000; road_crest[0] = top;
+        for (i = 0; i < NS; i++)
         {
-            s16 h = CAM_H - (gy[samp[i].k + 1] << 3);
-            if (h < 0) { h = sh13(mul16(h, samp[i].sc)); if (h < top) top = h; }
+            u16 k = samp[i].k; s16 cy = gy[k] + (s16) (mul16(gy[k + 1] - gy[k], samp[i].f) >> 8);
+            s16 Y = sh13(mul16(CAM_H - (cy << 3), samp[i].sc));
+            samp_y[i] = Y; if (Y < top) top = Y;
+            road_crest[i + 1] = top;
         }
-        if (top) horizon_y += (top >> 3) - 1;
+        i = (TOP_LINE + 3) * 8 - (road_hy * 8 + top);                   /* steep wall ahead: keep its top in the picture */
+        if (i > 0) { i = (i >> 3) + 1; road_hy += i; world_hy += i; }
+        horizon_y = road_hy + (top >> 3);                               /* the ground reaches up to the highest thing in view */
+        if (world_hy < horizon_y) horizon_y = world_hy;
+        at_hy = road_hy << 3; at_camx = camx;
     }
 }
 
@@ -73,6 +86,8 @@ static inline void rotate(s16 X, s16 Y, s16 *ox, s16 *oy)
     *ox = X + sh14(mul16(Y, r_sin)) + pivot_x;
     *oy = Y - sh14(mul16(X, r_sin));
 }
+
+void road_reset(void) { pitch_ok = 0; }
 
 s16 road_far_x(void) { s16 x, y; road_at(230 * 256); road_lat(0, &x, &y); return x; }
 
@@ -142,9 +157,8 @@ __attribute__((noinline)) void road_raster(void)
     {
         u16 k = samp[i].k, f = samp[i].f; s16 sc = samp[i].sc;
         s16 cx = gx[k] + (s16) (mul16(gx[k + 1] - gx[k], f) >> 8);
-        s16 cy = gy[k] + (s16) (mul16(gy[k + 1] - gy[k], f) >> 8);
         s32 X = mul16(cx, sc) >> 10;
-        s16 Y = sh13(mul16(CAM_H - (cy << 3), sc));
+        s16 Y = samp_y[i];
         if (X > 8000) X = 8000; else if (X < -8000) X = -8000;
         s16 cxp, cyp, L, d;
         X -= sh13(mul16(cam_x, sc));

@@ -4,7 +4,7 @@ Coordinates: github.com/bacinger/f1-circuits (MIT), tools/suzuka.json"""
 import json, os
 import numpy as np
 D = os.path.dirname(os.path.abspath(__file__)) + '/'
-LOOK = 1.5                                            # hills are drawn this much steeper than they are, or a 7.8 % climb hardly shows
+LOOK = 2.2                                            # hills are drawn this much steeper than they are, or a 7.8 % climb hardly shows
 SEG = 8.0                                             # metres per segment
 LENGTH = 5807.0
 g = np.array(json.load(open(D + 'suzuka.json')))

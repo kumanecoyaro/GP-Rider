@@ -483,6 +483,7 @@ def main():
     # planes and fonts share one pool, tile 0 is blank
     pool = [bytes(32)]; ix = {bytes(32): 0}
     mA = dedupe(rp, 0, 0, pool, ix); mB = dedupe(bp, 1, 0, pool, ix); nplane = len(pool)
+    mA = np.where(mA & 0x7FF, mA | 0x8000, mA); mB[:, 64:] |= 0x8000              # road and ground hide what is behind a crest
     font = []
     def tl(img): t = pack(img); [font.append(t[y, x].tobytes()) for x in range(t.shape[1]) for y in range(t.shape[0])]
     marks = {}

@@ -557,7 +557,10 @@ static __attribute__((noinline)) void draw_hud_sprites(void)
 static __attribute__((noinline)) void draw_player(void)
 {
     s16 al = lean < 0 ? -lean : lean, y = HORIZON + GROUND_DY - (shake ? 1 : 0);
-    u16 f = (al + 6) / 13; if (f > 5) f = 5;
+    static u16 pose;                                            /* with some play, so that it does not flicker between two drawings */
+    if (al > pose * 13 + 9 || al + 9 < pose * 13) pose = (al + 6) / 13;
+    if (al >= 62) pose = 5; else if (al < 5) pose = 0;
+    u16 f = pose; if (f > 5) f = 5;
     u16 fl = lean > 0 ? A_FLIP : 0;
     if (state == ST_CRASH)
     {   /* tumbling */

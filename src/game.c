@@ -608,12 +608,35 @@ static __attribute__((noinline)) void draw_scene(void)
     hud_update();
 }
 
+/* The music runs on the Z80 alone, one step per vertical interrupt, and that request only lasts for the first line of
+ * vblank.  Whoever holds the Z80 bus on that line costs the song a frame.  So nothing here touches the Z80 on that line,
+ * and it is not stopped for DMA either (as DMA_flushQueue() would do, for the whole of vblank): it is told in
+ * advance to keep off the cartridge and goes on playing out of its own RAM. */
+#define VLINE (*(vu8*) 0xC00008)
+#define Z80_BUSREQ (*(vu16*) 0xA11100)
+extern u16 busProtectSignalAddress;                             /* SGDK: the flag of the driver loaded now */
+void z80_int_passed(void) { u8 v; do v = VLINE; while (v >= 222 && v < 227); }
+static void z80_keep_off(u16 on)
+{
+    if (!busProtectSignalAddress) return;
+    Z80_BUSREQ = 0x100; while (Z80_BUSREQ & 0x100);
+    *(vu8*) (0xA00000 + busProtectSignalAddress) = on;
+    Z80_BUSREQ = 0;
+}
+static void dma_flush(void)
+{
+    u16 n = DMA_getQueueSize(); const u32 *q = (const u32*) dmaQueues; vu32 *p = (vu32*) VDP_CTRL_PORT;
+    while (n--) { *p = *q++; *p = *q++; *p = *q++; *p = *q++; }
+    DMA_clearQueue();
+}
+
 /* Sound driver calls wait for the Z80 with interrupts masked, for up to a dozen lines or more: fatal for the raster code.
  * So they are made from the V-int of the vblank in the middle of a game frame, the one without any transfers. */
 static volatile u16 snd_ok;
 void sound_vint(void)
 {
-    if (!snd_ok) return;
+    if (!snd_ok || !(req_song || req_smp[2] || req_smp[3])) return;
+    z80_int_passed();
     if (req_song) { XGM2_play(req_song); req_song = NULL; }
     if (req_smp[2]) { XGM2_playPCM(req_smp[2], req_len[2], SOUND_PCM_CH2); req_smp[2] = NULL; }
     if (req_smp[3]) { XGM2_playPCM(req_smp[3], req_len[3], SOUND_PCM_CH3); req_smp[3] = NULL; }
@@ -640,7 +663,8 @@ static __attribute__((noinline)) void commit(void)
     if (!queued) prepare();
     queued = 0;
     raster_flip();
-    DMA_flushQueue();
+    dma_flush();
+    z80_int_passed(); z80_keep_off(0);
     *((vu16*) VDP_CTRL_PORT) = 0x8F00; *((vu32*) VDP_CTRL_PORT) = 0x40000010;      /* park the port on VSRAM */
     JOY_update();                                               /* SGDK only polls from SYS_doVBlankProcess() */
 }
@@ -730,7 +754,12 @@ void race_run(u16 manual)
         prepare();
         while (vtimer - last < 1);
         snd_ok = 0;                                     /* the next vblank is for the transfers */
-        do { u32 t = vtimer; while (vtimer == t); } while (vtimer - last < 2);
+        u16 off = 0;
+        do
+        {
+            u32 t = vtimer;
+            while (vtimer == t) if (!off && VLINE >= 212 && VLINE < 222 && t + 1 - last >= 2) { z80_keep_off(1); off = 1; }
+        } while (vtimer - last < 2);
         last = vtimer;
         commit();
         snd_ok = 1;

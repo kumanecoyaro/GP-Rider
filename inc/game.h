@@ -99,6 +99,7 @@ void spr_end(void);                     /* closes the list and queues its DMA */
 u16  title_run(void);                   /* -> 1 when MANUAL was picked */
 void race_run(u16 manual);
 void video_common(void);
+void z80_int_passed(void);              /* wait until the Z80 has taken its interrupt */
 void sound_vint(void);                  /* from the V-int */
 
 /* ---- engine sound (PSG, driven by the 68000 next to XGM2) --------------- */

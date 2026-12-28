@@ -9,6 +9,9 @@ static void text(u16 x, u16 y, const char *s, u16 on)
     DMA_doDma(DMA_VRAM, buf, VR_PLANE_A + y * 256 + x * 2, n, 2);
 }
 
+/* like SYS_doVBlankProcess(), but that takes the Z80 bus on the very line of its interrupt, and the music loses a step */
+static void next_frame(void) { VDP_waitVSync(); z80_int_passed(); JOY_update(); }
+
 u16 title_run(void)
 {
     static u16 manual; u16 old = 0xFFFF, y, t = 0, col[64];
@@ -34,7 +37,7 @@ u16 title_run(void)
     while (TRUE)
     {
         u16 p = JOY_readJoypad(JOY_1);
-        SYS_doVBlankProcess();
+        next_frame();
         t++;
         text(2, 26, "PUSH START BUTTON", !(t & 32));
         text(27, 25, manual ? " AUTOMATIC" : ">AUTOMATIC", 1);
@@ -47,6 +50,6 @@ u16 title_run(void)
     }
     XGM2_playPCM(sfx_beep_hi, sizeof(sfx_beep_hi), SOUND_PCM_CH2);
     XGM2_fadeOutAndStop(30);
-    for (t = 0; t < 36; t++) { text(2, 26, "PUSH START BUTTON", !(t & 4)); SYS_doVBlankProcess(); }
+    for (t = 0; t < 36; t++) { text(2, 26, "PUSH START BUTTON", !(t & 4)); next_frame(); }
     return manual;
 }

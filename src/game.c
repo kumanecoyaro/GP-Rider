@@ -358,12 +358,12 @@ static __attribute__((noinline)) void draw_kerbs(s32 cam)
 /* After Burner II's ground, with the sea exchanged for asphalt: dozens of pieces of road surface (bare grain, same
    colours as the picture below, so they melt into it) rushing at the camera over the still road picture.  Each is one hardware sprite; nearest first, so the far ones give way. */
 typedef struct { u16 size, attr; s16 dx, dy; } Patch1;
-static Patch1 pat[2][36];                       /* [flipped][kind*12 + tilt*6 + size], SAT-ready */
+static Patch1 pat[2][24];                       /* [flipped][kind*12 + tilt*6 + size], SAT-ready */
 
 static void patches_init(void)
 {
     u16 i;
-    for (i = 0; i < 36; i++)
+    for (i = 0; i < 24; i++)
     {
         const Frame *f = &frames[FR_PATCH + i]; const Piece *p = f->p; u16 t = T_SHEET + f->first + p->tile;
         pat[0][i].size = pat[1][i].size = p->size; pat[0][i].dy = pat[1][i].dy = p->dy + 128;
@@ -378,11 +378,12 @@ static __attribute__((noinline)) void draw_patches(s32 cam)
     if (roll < -26 || roll > 26) set += 6;
     u16 b = (u16) (cam >> 9), z = 512 - ((u16) cam & 511); b++;                 /* a row every 2 m */
 
+#define ROT 0x1800                               /* upside down: a second drawing for free, same slope */
 #define PUT(kind, lat_, pal) { \
         s16 L_ = sh13(mul16(lat_, at_sc)), x_ = (at_x + L_) >> 3; const Patch1 *p_ = q + (kind); \
         if ((u16) (x_ + 14) < 348) { \
             s16 y_ = (at_y - sh14(mul16(L_, r_sin))) >> 3; \
-            if (y_ < 214 && cnt < 80) { *sp++ = y_ + p_->dy; *sp++ = p_->size | ++cnt; *sp++ = p_->attr + (pal); *sp++ = x_ + p_->dx; } } }
+            if (y_ < 214 && cnt < 80) { *sp++ = y_ + p_->dy; *sp++ = p_->size | ++cnt; *sp++ = p_->attr ^ (pal); *sp++ = x_ + p_->dx; } } }
 
     for (n = 0; n < rows; n++)
     {
@@ -391,16 +392,17 @@ static __attribute__((noinline)) void draw_patches(s32 cam)
             u16 h = hash(b >= N_SEG * 4 ? b - N_SEG * 4 : b); s16 lat;
             const Patch1 *q = set + pick(z, patch_z, 6);
             road_at(z);
-            lat = (s16) (h & 511) - 1330;       PUT((h & 0x200) ? 12 : 0, lat, A_PAL(0));
-            lat += 520 + ((h >> 4) & 255);      PUT((h & 0x400) ? 12 : 0, lat, A_PAL(0));
-            lat += 520 + ((h >> 7) & 255);      PUT((h & 0x800) ? 12 : 0, lat, A_PAL(0));
-            if (n < 6) { lat = 1290 - ((h >> 3) & 255); PUT((h & 0x2000) ? 12 : 0, lat, A_PAL(0)); }
-            if (n < 9) { lat = 2200 + ((h >> 5) & 1023); if (h & 0x100) lat = -lat; PUT(24, lat, A_PAL(1)); }     /* the grass too */
+            lat = (s16) (h & 511) - 1330;       PUT(0, lat, (h & 0x200) ? ROT : 0);
+            lat += 520 + ((h >> 4) & 255);      PUT(0, lat, (h & 0x400) ? ROT : 0);
+            lat += 520 + ((h >> 7) & 255);      PUT(0, lat, (h & 0x800) ? ROT : 0);
+            if (n < 6) { lat = 1290 - ((h >> 3) & 255); PUT(0, lat, (h & 0x2000) ? ROT : 0); }
+            if (n < 9) { lat = 2200 + ((h >> 5) & 1023); if (h & 0x100) lat = -lat; PUT(12, lat, A_PAL(1)); }     /* the grass too */
         }
         if (n < 7) { b++; z += 512; }
         else { u16 st = 4 - (b & 3); b += st; z += st << 9; }                   /* every 8 m far away */
     }
 #undef PUT
+#undef ROT
     spr_ptr = sp; spr_count = cnt;
 }
 
@@ -499,7 +501,6 @@ static __attribute__((noinline)) void draw_player(void)
     spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
 }
 
-static u16 pal_step;
 static __attribute__((noinline)) void draw_scene(void)
 {
     s32 cam = wrap(ppos - CAM_BACK);
@@ -525,10 +526,7 @@ static __attribute__((noinline)) void commit(void)
 {
     u16 i;
     static u16 line0[16];                                       /* whole line every time: also repairs stray writes */
-    static const u16 c[5] = { 0x888, 0x666, 0x444, 0x888, 0x666 };
-    if (speed > 200 && ++pal_step > 2) pal_step = 0;            /* asphalt sparkle: rotate the three speck colours */
     for (i = 0; i < 16; i++) line0[i] = game_pal[i];
-    line0[3] = c[pal_step]; line0[4] = c[pal_step + 1]; line0[5] = c[pal_step + 2];
     DMA_queueDmaFast(DMA_CRAM, line0, 0, 16, 2);
     raster_flip();
     for (i = 0; win_dirty >> i; i++) if (win_dirty & (1 << i)) DMA_queueDmaFast(DMA_VRAM, win[i], VR_WINDOW + i * 128, 40, 2);

@@ -96,13 +96,14 @@ def patch(kind, z, tilt):
     """a piece of the road surface itself: only its grain, in the very colours of the road picture, on a transparent
     ground and thinning out towards the rim.  No outline and no fill, so it cannot be told from the road (and
     never looks like an obstacle); all one sees is the surface streaming by, like After Burner II's ground.
-    kind 0 / 1 asphalt, 2 grass.  One hardware sprite each (32 px at most)."""
+    kind 0 asphalt, 1 grass.  One hardware sprite each (32 px at most)."""
     w = max(8, min(32, round(3.4 * F / z))); h = CAMH * F * (1 / z - 1 / (z + min(3.2, z * .5)))
     top = 24 if tilt else 16; h = max(2, min(round(h), top - int(np.ceil(w * tilt))))
     H = h + int(np.ceil(w * tilt)); o = np.zeros((H, w), np.uint8); r = np.random.default_rng(int(z * 10) + kind * 7)
-    hi, lo = (4, 5) if kind == 2 else (14, 15)
+    k = road_shade(2 * HALFW * F / z / 4); c = round(k)                         # grain one step off the road's grey at that distance
+    hi, lo = (4, 5) if kind == 1 else (GREY[min(3, c + 1)] if c < 3 else 2, GREY[c - 1])
     gw, gh = (2 if z < 11 else 1), 1                                          # same grain size as the picture
-    n = max(2, round(w * h * .11 / (gw * gh)))                                 # and about the same density
+    n = max(2, round(w * h * .16 / (gw * gh)))                                 # sparse enough not to form a shape
     for i in range(n):
         while True:
             u, v = r.uniform(-1, 1, 2)
@@ -305,20 +306,27 @@ def dedupe(img, pal, prio, pool, index):
     return m
 
 
+GREY = [13, 15, 2, 14]                      # palette 0: 222 444 666 888
+
+
+def road_shade(s):
+    """brightness of the asphalt where the road is 4*s px wide (= nearness): 1 = 444 far away ... 3 = 888 at the front"""
+    return 1 + 2 * min(1.0, max(0.0, (s - 6) / 134)) ** .8
+
+
 def road_plane():
-    """1024x256: line s holds a road 4*s pixels wide, centred on x=512"""
-    W, H = 1024, 256; o = np.zeros((H, W), np.uint8)
-    var = []
-    for v in range(4):
-        n = np.full((8, 8), 2, np.uint8); r = np.random.default_rng(40 + v)
-        for c in (3, 3, 4, 4, 5, 5, 5): n[r.integers(8), r.integers(8)] = c
-        var.append(n)
-    pick = np.random.default_rng(5).integers(0, 4, (64,))
-    for ty in range(32):
-        for tx in range(64): o[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] = var[(pick[tx] + ty * 3 + (ty >> 2)) % 4]
+    """1024x256: line s holds a road 4*s pixels wide, centred on x=512, dark far away and bright close by"""
+    W, H = 1024, 256; o = np.zeros((H, W), np.uint8); r = np.random.default_rng(41)
+    # two 8 px wide textures; thresholds are shuffled per line so that every line has exactly its share of each grey
+    for s in range(H):
+        k = road_shade(min(s, 143)) if s < 144 else 3.0
+        rr = r if s < 144 else np.random.default_rng(900 + s % 8)
+        lv = min(int(k), 2); f = k - lv; th = np.concatenate([(rr.permutation(8) + .5) / 8 for _ in range(2)]); row = np.where(th < f, GREY[lv + 1], GREY[lv]).astype(np.uint8)
+        for v in (0, 8):                                                     # a little still grain on top
+            if rr.random() < .45: row[v + rr.integers(8)] = GREY[max(0, round(k) - 1)]
+        o[s] = np.tile(row, 64)
     for s in range(H):
         half = 2 * s; o[s, :512 - half] = 0
-        if s < 3: o[s, 512 - half:512] = 2
         th = 0 if s < 5 else 1 if s < 24 else 2 if s < 56 else 4 if s < 120 else 6
         if th: o[s, 512 - half + th:512 - half + 2 * th] = 6
     o[:, 512:] = o[:, :512][:, ::-1]
@@ -390,7 +398,7 @@ def main():
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
     fr['KERB'] = [sheet.add(*k_) for k_ in krb]
-    fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(3) for t in (0, .19) for z in PATCH_Z]
+    fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(2) for t in (0, .19) for z in PATCH_Z]
     assert all(len(sheet.frames[i][2]) == 1 for i in fr['PATCH'])      # game.c relies on it
     fr['TREE'] = [sheet.add(*tree(h)) for h in (56, 40, 28, 20, 14, 8)]
     for nm, big, sizes in (('BOARDA', board(0), (64, 48, 32, 22, 14, 8)), ('BOARDB', board(1), (64, 48, 32, 22, 14, 8)),

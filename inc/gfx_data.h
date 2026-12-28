@@ -47,7 +47,7 @@ extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each siz
 #define N_FONT_TILES 182
 #define N_SHEET_TILES 668
 #define N_TITLE_TILES 1190
-#define PLAYER_TILES 110
-#define RIVAL_TILES 104
+#define PLAYER_TILES 64
+#define RIVAL_TILES 60
 #define NEEDLE_TILES 6
 #endif

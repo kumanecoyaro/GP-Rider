@@ -21,6 +21,7 @@ rng = np.random.default_rng(1990)
 
 # camera constants, shared with src/road.c -------------------------------
 F, CAMH, HALFW = 256.0, 2.3, 6.0
+SIZE = float(os.environ.get('BIKE_SIZE', .72))         # of all motorcycles; 1 = 105 px upright, .72 fits the 12 m wide road
 
 PAL0 = ['000', '000', '666', '888', '666', '444', 'EEE', 'AAA', '0EE', '08E', '00E', 'EC0', 'E60', '222', 'A88', '444']
 PAL1 = ['000', '000', 'EA2', '262', '282', '242', 'EEE', 'ECA', '024', 'ACE', '68A', 'E40', '020', '04E', '484', 'EC8']
@@ -417,9 +418,9 @@ def main():
         # player: 9 lean steps streamed by DMA
         # lean, body offset, yaw.  The further it leans, the more it shows its side.  The camera rolls the other way on top of it
         pl = [(0, 0, 0), (7, .13, 0), (15, .29, 0), (24, .46, 0), (33, .62, 0), (42, .78, -1), (49, .91, -3), (54, 1, -9)]
-        rv_px = [70, 58, 48, 39, 31, 24, 18, 13, 9, 6]; rv_l = [(0, 0, 0), (24, .46, 0), (48, .90, -3)]; teams = ('RR', 'RY', 'RG')
-        jobs = [(176, 136, 62, np.radians(a), h, 3, 14, True, np.radians(y), 122) for a, h, y in pl]
-        for s in rv_px:                                     # 70 = as large as the player, for machines right beside him
+        top = round(70 * SIZE); rv_px = [round(top * (6 / top) ** (i / 9)) for i in range(10)]; rv_l = [(0, 0, 0), (24, .46, 0), (48, .90, -3)]; teams = ('RR', 'RY', 'RG')
+        jobs = [(176, 136, 62 * SIZE, np.radians(a), h, 3, 14, True, np.radians(y), 122) for a, h, y in pl]
+        for s in rv_px:                                     # the first is as large as the player, for machines right beside him
             s *= 62 / 70
             for a, h, y in rv_l:
                 w = int(s * 3.4) + 8; jobs.append((w, int(s * 2.5) + 8, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .13)), True, np.radians(y), w * .62, teams))
@@ -430,11 +431,11 @@ def main():
         else: B.tool(); R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
         ttl = title(); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet()
-    fr['PLAYER'] = [bikes.add(R[i][0], 122 - round(46 * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
+    fr['PLAYER'] = [bikes.add(R[i][0], 122 - round(43 * SIZE * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
     fr['RIVAL'] = [bikes.add(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
     if LOCAL:
-        bikes = Sheet(); O, A = LOCAL['player'], LOCAL['anchor']; R = [[o] for o in O]
-        fr['PLAYER'] = [bikes.add(o, *a) for o, a in zip(O, A)]; fr['RIVAL'] = []
+        bikes = Sheet(); A = LOCAL['anchor']; O = [shrink(o, round(o.shape[1] * SIZE), round(o.shape[0] * SIZE), LOCAL['pal_p']) for o in LOCAL['player']]; R = [[o] for o in O]
+        fr['PLAYER'] = [bikes.add(o, a[0] * SIZE, a[1] * SIZE) for o, a in zip(O, A)]; fr['RIVAL'] = []
         for t in range(3):
             for s in rv_px:
                 for o, a in zip(LOCAL['rivals'][t], (A[0], A[1], A[3])):
@@ -510,7 +511,7 @@ def main():
     base_ = {id(sheet): 0, id(bikes): len(sheet.frames)}
     c += ['const u16 scen_frame[5][81] = {'] + ['  { ' + ', '.join(str(base_[id(sh)] + f_) for sh, f_ in row) + ' },' for row in scen] + ['};', '']
     h += ['extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, bale by size in pixels */', '#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles) */' % len(sheet.frames)]
-    zz = [1346 * 70 / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
+    zz = [1346 * top / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
     c += ['const u16 rival_z[N_RIVAL_SIZE] = { ' + ', '.join('%d' % z_ for z_ in zz) + ', 65535 };', '']
     h += ['#define N_RIVAL_SIZE %d' % len(rv_px), 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']
     c += ['static const Piece pieces[] = {'] + piece + ['};', '', 'const Frame frames[] = {'] + fl + ['};', '']

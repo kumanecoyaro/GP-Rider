@@ -100,16 +100,16 @@ def patch(kind, z, tilt):
     w = max(8, min(32, round(3.4 * F / z))); h = CAMH * F * (1 / z - 1 / (z + min(3.2, z * .5)))
     top = 24 if tilt else 16; h = max(2, min(round(h), top - int(np.ceil(w * tilt))))
     H = h + int(np.ceil(w * tilt)); o = np.zeros((H, w), np.uint8); r = np.random.default_rng(int(z * 10) + kind * 7)
-    k = road_shade(2 * HALFW * F / z / 4); c = round(k)                         # grain one step off the road's grey at that distance
-    hi, lo = (4, 5) if kind == 1 else (GREY[min(3, c + 1)] if c < 3 else 2, GREY[c - 1])
-    gw, gh = (2 if z < 11 else 1), 1                                          # same grain size as the picture
-    n = max(2, round(w * h * .16 / (gw * gh)))                                 # sparse enough not to form a shape
+    k = road_shade(2 * HALFW * F / z / 4); c = min(4, int(k + 1.8))      # a step brighter than the road at that distance
+    hi, lo = (4, 5) if kind == 1 else (GREY[c], GREY[max(0, c - 3)] if c < 4 else 2)
+    gw, gh = (3 if z < 10 else 2 if z < 20 else 1), 1
+    n = max(2, round(w * h * .20 / (gw * gh)))                                 # sparse enough not to form a shape
     for i in range(n):
         while True:
             u, v = r.uniform(-1, 1, 2)
             if u * u + v * v < 1 and r.random() > (u * u + v * v) * .5: break
         x = int((u + 1) / 2 * (w - gw + 1)); y = int((v + 1) / 2 * (h - gh + 1) + x * tilt)
-        o[y:y + gh, x:x + int(r.integers(max(1, gw - 1), gw + 2))] = lo if r.random() < .6 else hi
+        o[y:y + gh, x:x + int(r.integers(max(1, gw - 1), gw + 2))] = lo if r.random() < (.5 if kind == 1 else .15) else hi         # a touch brighter than the road
     return o, w / 2, H / 2
 
 
@@ -144,6 +144,20 @@ def scaled(big, w, h):
     """majority-ish nearest resample of an index image"""
     H, W = big.shape; ys = ((np.arange(h) + .5) * H / h).astype(int); xs = ((np.arange(w) + .5) * W / w).astype(int)
     return big[ys][:, xs]
+
+
+def shrink(big, w, h, pal):
+    """area average in RGB, then the nearest colour of the drawing: stays steady from one size to the next"""
+    H, W = big.shape; rgb = np.array([[int(c, 16) for c in p_[::-1]] for p_ in pal], float); k = 8          # BGR nibbles -> RGB
+    ys = ((np.arange(h * k) + .5) * H / (h * k)).astype(int); xs = ((np.arange(w * k) + .5) * W / (w * k)).astype(int)
+    q = big[ys][:, xs].reshape(h, k, w, k).transpose(0, 2, 1, 3).reshape(h, w, -1); on = q > 0; n = on.sum(-1)
+    m = (rgb[q] * on[..., None]).sum(2) / np.maximum(n, 1)[..., None]
+    use = np.unique(big[big > 0]); o = use[((m[:, :, None] - rgb[use]) ** 2).sum(-1).argmin(-1)].astype(np.uint8); o[n * 2 < k * k] = 0
+    return o
+
+
+SCEN_PX = list(range(5, 15)) + list(range(16, 42, 2)) + list(range(43, 81, 3))      # up to 14 px: resident, above: streamed
+SCEN_MAX = (73, 80, 80, 55, 55)
 
 
 def board(kind):
@@ -306,12 +320,12 @@ def dedupe(img, pal, prio, pool, index):
     return m
 
 
-GREY = [13, 15, 2, 14]                      # palette 0: 222 444 666 888
+GREY = [13, 15, 2, 14, 7]                   # palette 0: 222 444 666 888 AAA
 
 
 def road_shade(s):
     """brightness of the asphalt where the road is 4*s px wide (= nearness): 1 = 444 far away ... 3 = 888 at the front"""
-    return 1 + 2 * min(1.0, max(0.0, (s - 6) / 134)) ** .8
+    return 1 + 2 * min(1.0, max(0.0, (s - 24) / 118)) ** .8
 
 
 def road_plane():
@@ -323,7 +337,7 @@ def road_plane():
         rr = r if s < 144 else np.random.default_rng(900 + s % 8)
         lv = min(int(k), 2); f = k - lv; th = np.concatenate([(rr.permutation(8) + .5) / 8 for _ in range(2)]); row = np.where(th < f, GREY[lv + 1], GREY[lv]).astype(np.uint8)
         for v in (0, 8):                                                     # a little still grain on top
-            if rr.random() < .45: row[v + rr.integers(8)] = GREY[max(0, round(k) - 1)]
+            if s >= 24 and rr.random() < .45: row[v + rr.integers(8)] = GREY[max(0, round(k) - 1)]
         o[s] = np.tile(row, 64)
     for s in range(H):
         half = 2 * s; o[s, :512 - half] = 0
@@ -400,12 +414,13 @@ def main():
     fr['KERB'] = [sheet.add(*k_) for k_ in krb]
     fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(2) for t in (0, .19) for z in PATCH_Z]
     assert all(len(sheet.frames[i][2]) == 1 for i in fr['PATCH'])      # game.c relies on it
-    fr['TREE'] = [sheet.add(*tree(h)) for h in (56, 40, 28, 20, 14, 8)]
-    for nm, big, sizes in (('BOARDA', board(0), (64, 48, 32, 22, 14, 8)), ('BOARDB', board(1), (64, 48, 32, 22, 14, 8)),
-                           ('ARROW', arrow(), (32, 24, 16, 12, 8, 6)), ('BALE', bale(), (32, 24, 16, 12, 8, 5))):
-        fr[nm] = []
-        for w in sizes:
-            h = max(3, round(big.shape[0] * w / big.shape[1])); fr[nm].append(sheet.add(scaled(big, w, h), w / 2, h))
+    scen = []                                            # [kind][px] -> (sheet, frame) of the best size
+    for big, asp, mx in zip((tree(160)[0], board(0), board(1), arrow(), bale()), (.8, 2, 2, 1, 4 / 3), SCEN_MAX):
+        px = [q for q in SCEN_PX if q <= mx]; got = []
+        for q in px:
+            w, h = (max(4, round(q * asp)), q) if asp < 1 else (q, max(3, round(q / asp))); sh = sheet if q <= 14 else bikes
+            got.append((sh, sh.add(shrink(big, w, h, PAL1), w / 2, h)))
+        scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(81)])
     fr['HILL'] = [sheet.add(hill(s), 16, 16) for s in (1, 2)]
     fr['CLOUD'] = [sheet.add(cloud(), 32, 12)]
     fr['CHECK'] = [sheet.add(checker(w), w / 2, max(2, w // 6)) for w in (32, 20, 12, 8)]
@@ -462,6 +477,9 @@ def main():
             for dx, dy, w, hh, t in pcs: piece.append('  { %d, 0x%04X, %d, %d, %d },' % (int(np.floor(dy)), ((w - 1) << 2 | (hh - 1)) << 8, t, int(np.floor(dx)), -int(np.floor(dx)) - w * 8))
     off = {}; bike_names = ('PLAYER', 'RIVAL', 'NEEDLE')
     for n, l in fr.items(): h.append('#define FR_%s %d' % (n, l[0] + (len(sheet.frames) if n in bike_names else 0)))
+    base_ = {id(sheet): 0, id(bikes): len(sheet.frames)}
+    c += ['const u16 scen_frame[5][81] = {'] + ['  { ' + ', '.join(str(base_[id(sh)] + f_) for sh, f_ in row) + ' },' for row in scen] + ['};', '']
+    h += ['extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, bale by size in pixels */', '#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles) */' % len(sheet.frames)]
     c += ['static const Piece pieces[] = {'] + piece + ['};', '', 'const Frame frames[] = {'] + fl + ['};', '']
     pal = [int(x, 16) for p_ in PALS for x in p_]
     c += ['const u16 game_pal[64] = { ' + ', '.join('0x%03X' % v for v in pal) + ' };']
@@ -490,7 +508,6 @@ def main():
             for z in PATCH_Z: im = patch(0, z, t)[0]; blit(im, x, 360, 0); blit(im, x, 390, 1); x += im.shape[1]
         x = 0
         for hh in (56, 40, 28, 20, 14, 8): im = tree(hh)[0]; blit(im, x, 430, 1); x += im.shape[1] + 4
-        for im, w, q in ((board(0), 64, 32), (board(1), 64, 32), (arrow(), 32, 32), (bale(), 32, 24), (board(0), 32, 16)): blit(scaled(im, w, q), x, 430, 1); x += w + 4
         blit(hill(1), x, 430, 1); blit(hill(2), x + 34, 430, 1); blit(cloud(), x + 70, 430, 1); blit(tach(), x + 140, 430, 0); blit(needle(20), x + 152, 442, 0); blit(course_map(track), x + 210, 430, 0)
         blit(tA[:130, :310], 680, 0, 0); pv[500:640, 0:1024] = 20; blit(tB[60:200], 700, 500, 2); blit(road_plane()[100:200, 300:724], 0, 520, 0)
         Image.fromarray(pv).resize((2048, 1280), 0).save(sys.argv[1])

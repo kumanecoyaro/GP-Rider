@@ -7,24 +7,21 @@ typedef struct { s16 dy; u16 size, tile; s16 dx, dxf; } Piece;   /* SAT order; s
 typedef struct { const Piece *p; u16 first, count, n; s16 r, up, dn; } Frame;   /* 16 bytes; r/up/dn = extent for culling */
 extern const Frame frames[];
 extern const u16 game_pal[64];
-#define FR_PLAYER 92
-#define FR_RIVAL 98
-#define FR_NEEDLE 122
+#define FR_PLAYER 112
+#define FR_RIVAL 118
+#define FR_NEEDLE 142
 #define FR_KERB 0
 #define FR_PATCH 21
-#define FR_TREE 45
-#define FR_BOARDA 51
-#define FR_BOARDB 57
-#define FR_ARROW 63
-#define FR_BALE 69
-#define FR_HILL 75
-#define FR_CLOUD 77
-#define FR_CHECK 78
-#define FR_SMOKE 82
-#define FR_TACH 85
-#define FR_MAP 86
-#define FR_DOT 87
-#define FR_LAMP 89
+#define FR_HILL 95
+#define FR_CLOUD 97
+#define FR_CHECK 98
+#define FR_SMOKE 102
+#define FR_TACH 105
+#define FR_MAP 106
+#define FR_DOT 107
+#define FR_LAMP 109
+extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, bale by size in pixels */
+#define FR_STREAM 112                    /* frames from here on live in ROM (bike_tiles) */
 #define TI_FONT8 0
 #define TI_FONT8Y 45
 #define TI_FONT16 58
@@ -43,9 +40,9 @@ extern const u16 game_pal[64];
 #define CH16W "POSITNHDRAUEMGL"
 #define CH8K " 123456AUTOMICNL"
 #define CH8H "123456"
-#define N_PLANE_TILES 101
+#define N_PLANE_TILES 95
 #define N_FONT_TILES 182
-#define N_SHEET_TILES 830
+#define N_SHEET_TILES 654
 #define N_TITLE_TILES 404
 #define PLAYER_TILES 68
 #define RIVAL_TILES 50

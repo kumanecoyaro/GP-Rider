@@ -1,15 +1,15 @@
-* Raster code: one H-int per scanline feeds plane A's vertical scroll, i.e. picks which
+* Raster code: one H-int per two scanlines feeds plane A's vertical scroll, i.e. picks which
 * row of the road wedge is shown on that line.  See src/raster.c for the RAM routine.
 
     .text
     .align 2
 
-* line 27: from the next reload on, interrupt on every line
+* line 27: from the next reload on, interrupt on every 2nd line
     .globl hint_stage0
 hint_stage0:
     btst    #3,0xC00005             /* a request left pending from line 224 lands here in vblank: drop it */
     bne.s   1f
-    move.w  #0x8A00,0xC00004
+    move.w  #0x8A01,0xC00004
     move.l  #hint_stage1,hintCaller+2
 1:  rte
 

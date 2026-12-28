@@ -85,7 +85,10 @@ static __attribute__((noinline)) s16 scan_edge(const s16 *px, const s16 *py, s16
         s16 n = y - e; if (n < 0) continue;
         s32 st = (s32) q << 8, acc = ((s32) x0 << 13) + (mul16(y0 - yl, q) << 5), t;
         s16 *o = out + y + 1; y = e - 1;
-        asm volatile ("1: move.l %0,%3\n swap %3\n move.w %3,-(%1)\n add.l %4,%0\n dbra %2,1b"
+#define LN "move.l %0,%3\n swap %3\n move.w %3,-(%1)\n add.l %4,%0\n"
+        if (!(n & 1)) asm volatile (LN : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
+        if ((n = ((n + 1) >> 1) - 1) >= 0)
+        asm volatile ("1: " LN LN " dbra %2,1b"
                       : "+d" (acc), "+a" (o), "+d" (n), "=&d" (t) : "d" (st) : "cc", "memory");
         if (y < TOP_LINE) break;
     } while (--i >= 0);

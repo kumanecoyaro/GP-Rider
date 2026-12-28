@@ -1,7 +1,8 @@
 /* Per-line tables and the H-int chain.
  *
  *  plane B : hscroll only  -> sky/ground border at any angle  (After Burner II's trick)
- *  plane A : hscroll + a vscroll write on every line -> road wedge of any width
+ *  plane A : hscroll + a vscroll write on every 2nd line -> road wedge of any width
+ *            (with the same vscroll the next line shows the next row of the wedge, which is right to a pixel)
  */
 #include "game.h"
 
@@ -17,7 +18,7 @@ static u16 hint_first = 0x8A1B;
 __attribute__((externally_visible, used)) volatile u32 vs_shown;
 static volatile u16 running;
 
-/* move.w (tab).l,0xC00000 / addq.w #2,tab.low / rte   (self modifying: 10 words) */
+/* move.w (tab).l,0xC00000 / addq.w #4,tab.low / rte   (self modifying: 10 words) */
 __attribute__((externally_visible, used)) u16 hint_ram[10];
 
 static void on_vint(void)
@@ -32,7 +33,7 @@ void raster_init(void)
     running = 0;
     hint_ram[0] = 0x33F9;
     hint_ram[3] = 0x00C0; hint_ram[4] = 0x0000;
-    hint_ram[5] = 0x5479; *(u32a*) &hint_ram[6] = ((u32) &hint_ram[2]) | 0xFF0000;
+    hint_ram[5] = 0x5879; *(u32a*) &hint_ram[6] = ((u32) &hint_ram[2]) | 0xFF0000;
     hint_ram[8] = 0x4E73;
     cur = 0; hsa_tab = hsa_buf[0]; hsb_tab = hsb_buf[0]; vs_tab = vs_buf[0];
     vs_shown = (u32) vs_buf[1] | 0xFF0000;

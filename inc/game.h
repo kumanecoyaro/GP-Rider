@@ -29,6 +29,7 @@ _Static_assert(T_POOL + 336 <= (VR_WINDOW / 32), "VRAM overflow");
 #define HALF_W      1536                /* 6 m   in 1/256 m */
 #define TRACK_LEN   ((s32) N_SEG * 2048)        /* 1/256 m */
 #define ROLL_MAX    64
+#define ROLL_TAN    112                 /* camera roll per step of lean, tan 2.14: 64 steps = 23.6 degrees */
 
 /* 16x16 multiplies / 32:16 shifts the compiler does not find by itself */
 static inline s32 mul16(s16 a, s16 b) { s32 r = a; asm ("muls.w %1,%0" : "+d" (r) : "dmi" (b) : "cc"); return r; }
@@ -43,6 +44,7 @@ static inline s16 sh13(s32 v) { asm ("add.l %0,%0\n add.l %0,%0\n add.l %0,%0\n 
 void raster_init(void);
 void raster_start(void);                /* enable H-ints  */
 void raster_stop(void);
+void raster_queue(void);
 void raster_flip(void);                 /* in vblank: show the tables built last */
 extern s16 *hsa_tab, *hsb_tab;          /* 224 lines each, being built */
 extern s16 *vs_tab;                     /* one word per line from TOP_LINE */
@@ -97,6 +99,7 @@ void spr_end(void);                     /* closes the list and queues its DMA */
 u16  title_run(void);                   /* -> 1 when MANUAL was picked */
 void race_run(u16 manual);
 void video_common(void);
+void sound_vint(void);                  /* from the V-int */
 
 /* ---- engine sound (PSG, driven by the 68000 next to XGM2) --------------- */
 void engine_update(u16 rpm, u16 throttle, u16 offroad);

@@ -66,12 +66,12 @@ def poly(w, h, layers, ss=4):
 def P(x, y, z, roll):
     """world (m) -> screen relative to horizon centre"""
     X, Y = x * F / z, (CAMH - y) * F / z
-    c, s = np.cos(roll), np.sin(roll)
-    return X * c + Y * s, Y * c - X * s
+    t = np.tan(roll)                                 # same shear as src/road.c
+    return X + Y * t, Y - X * t
 
 
 KERB_Z = [6.6, 9, 12.5, 17.5, 25, 36, 54]
-KERB_ROLL = [-12, 0, 12]
+KERB_ROLL = [-18, 0, 18]
 
 
 def kerb(z, roll):
@@ -83,10 +83,10 @@ def kerb(z, roll):
     front = [q(a, 0, z), q(b, 0, z), q(b, h, z), q(a, h, z)]
     side = [q(a, 0, z), q(a, h, z), q(a, h, z + L), q(a, 0, z + L)]
     ox, oy = q(a, 0, z)
-    sh = lambda pts: [(x - ox + 100, y - oy + 60) for x, y in pts]
-    im = poly(220, 120, [(sh(side), 15), (sh(front), 15), (sh(top), 14)])
-    if not im.any(): im[59, 100:102] = 14
-    return im, 100, 60
+    sh = lambda pts: [(x - ox + 130, y - oy + 80) for x, y in pts]
+    im = poly(280, 160, [(sh(side), 15), (sh(front), 15), (sh(top), 14)])
+    if not im.any(): im[79, 130:132] = 14
+    return im, 130, 80
 
 
 PATCH_Z = [6, 8.5, 12, 17, 25, 38]
@@ -380,8 +380,8 @@ def title(big_bike):
             k = (y - y0) / (y1 - y0) * (len(ramp) - 1); i = int(k + BAY[y % 2]); o[y, a[y]] = ramp[min(i, len(ramp) - 2)]
             if (k % 1) > .55: xs = np.arange(W) % 2 == y % 2; o[y, a[y] & xs] = ramp[min(int(k) + 1, len(ramp) - 2)]
     BAY = [0, 0]
-    word('GP', 72, (28, 4), [6, 6, 7, 12, 11, 6, 7, 13], squash=.95)
-    word('RIDER', 56, (58, 60), [8, 8, 9, 10, 10, 9, 8, 6], squash=.95)
+    word('SUPER', 40, (34, 2), [6, 6, 7, 12, 11, 6, 7, 13], squash=.95)
+    word('HANG-OFF', 46, (22, 40), [8, 8, 9, 10, 10, 9, 8, 6], squash=1.1)
     # scene: enlarged leaning bike
     m = big_bike[:, ::-1]
     sc = np.zeros((H, W), np.uint8)
@@ -394,14 +394,14 @@ def main():
     with Pool(4) as p:
         jk = p.starmap_async(kerb, [(z, r) for r in KERB_ROLL for z in KERB_Z]); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
         # player: 9 lean steps streamed by DMA
-        # lean, body offset, yaw: down to a knee-dragging 57 degrees, seen from behind with the rear stepping out a little
-        pl = [(0, 0, 0), (13, .2, 5), (26, .45, 11), (38, .75, 17), (48, .95, 23), (57, 1, 28)]
-        rv_px = [42, 33, 25, 19, 14, 10, 7, 5]; rv_l = [(0, 0, 0), (24, .4, 10), (52, 1, 25)]; teams = ('RR', 'RY', 'RG')
-        jobs = [(184, 112, 50, np.radians(a), h, 3, 7, True, np.radians(y), 118) for a, h, y in pl]
+        # lean, body offset, yaw.  The camera rolls the other way by up to 24 degrees on top of it
+        pl = [(0, 0, 0), (11, .25, 5), (21, .5, 10), (31, .75, 16), (40, .95, 21), (48, 1, 26)]
+        rv_px = [42, 33, 25, 19, 14, 10, 7, 5]; rv_l = [(0, 0, 0), (22, .5, 10), (46, 1, 25)]; teams = ('RR', 'RY', 'RG')
+        jobs = [(200, 128, 50, np.radians(a), h, 3, 14, True, np.radians(y), 126) for a, h, y in pl]
         for s in rv_px:
             for a, h, y in rv_l:
                 w = int(s * 3.4) + 8; jobs.append((w, int(s * 2.5) + 8, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .13)), True, np.radians(y), w * .62, teams))
-        jobs.append((176, 176, 64, np.radians(55), 1, 3, 16, True, np.radians(28), 134))        # title screen
+        jobs.append((176, 176, 66, np.radians(48), 1, 3, 26, True, np.radians(26), 136))        # title screen
         # ray-marching is the slow part: cache it on (model source, job list)
         key = hashlib.sha1(open(B.__file__, 'rb').read() + repr(jobs).encode()).hexdigest()[:16]
         cf = os.path.join(tempfile.gettempdir(), 'gprider_%s.pkl' % key)
@@ -409,12 +409,12 @@ def main():
         else: R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
         ttl = title(R[-1][0]); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet()
-    fr['PLAYER'] = [bikes.add(R[i][0], 118 - round(38 * np.sin(np.radians(pl[i][0]))), 105) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
+    fr['PLAYER'] = [bikes.add(R[i][0], 126 - round(40 * np.sin(np.radians(pl[i][0]))), 114) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
     fr['RIVAL'] = [bikes.add(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
     fr['KERB'] = [sheet.add(*k_) for k_ in krb]
-    fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(2) for t in (0, .19) for z in PATCH_Z]
+    fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(2) for t in (0, .25) for z in PATCH_Z]
     assert all(len(sheet.frames[i][2]) == 1 for i in fr['PATCH'])      # game.c relies on it
     scen = []                                            # [kind][px] -> (sheet, frame) of the best size
     for big, asp, mx in zip((tree(160)[0], board(0), board(1), arrow(), bale()), (.8, 2, 2, 1, 4 / 3), SCEN_MAX):
@@ -504,7 +504,7 @@ def main():
         for i in range(24): blit(R[6 + i][i % 3 if i > 2 else 0], x, 110, 3); x += R[6 + i][0].shape[1]
         for j, r in enumerate(KERB_ROLL):
             x = 0
-            for z in KERB_Z: im = kerb(z, r)[0]; blit(im[30:70], x - 80, 230 + j * 40, 2 + (j & 1)) if x else blit(im[30:70, 80:], 0, 230 + j * 40, 2); x += 130
+            for z in KERB_Z: im = kerb(z, r)[0]; blit(im[50:90], x - 110, 230 + j * 40, 2 + (j & 1)) if x else blit(im[50:90, 110:], 0, 230 + j * 40, 2); x += 130
         x = 0
         for t in (0, .19):
             for z in PATCH_Z: im = patch(0, z, t)[0]; blit(im, x, 360, 0); blit(im, x, 390, 1); x += im.shape[1]

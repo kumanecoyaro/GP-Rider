@@ -8,8 +8,6 @@ BIN title_tiles  "title_tiles.bin"  2 2 0 NONE FALSE
 BIN title_a      "title_a.bin"      2 2 0 NONE FALSE
 BIN title_b      "title_b.bin"      2 2 0 NONE FALSE
 
-XGM2 bgm_race    "music/race.vgm"
-XGM2 bgm_title   "music/title.vgm"
 XGM2 bgm_goal    "music/goal.vgm"
 
 WAV sfx_beep_lo  "sfx/beep_lo.wav"  XGM2

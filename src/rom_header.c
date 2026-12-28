@@ -4,8 +4,8 @@ __attribute__((externally_visible))
 const ROMHeader rom_header = {
     "SEGA MEGA DRIVE ",
     "(C)HOMEBREW 2026",
-    "GP RIDER MD                                     ",
-    "GP RIDER MD                                     ",
+    "SUPER HANG-OFF                                  ",
+    "SUPER HANG-OFF                                  ",
     "GM 00000000-00",
     0x000,
     "J               ",

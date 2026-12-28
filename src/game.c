@@ -1,5 +1,6 @@
 #include "game.h"
 #include "resources.h"
+#include "songs.h"
 
 /* ---------------------------------------------------------------- state */
 #define N_RIVAL 11
@@ -24,7 +25,7 @@ static u16 win[7][40]; static u16 win_dirty, bar[2][40], bar_dirty;
 #define PUSHED(b) ((pad & (b)) && !(pad_old & (b)))
 
 /* XGM2 calls hold the Z80 bus with interrupts masked, which would lose H-ints during the
- * visible part of the frame: remember the request, commit() issues it in vblank. */
+ * visible part of the frame: remember the request, sound_vint() issues it in vblank. */
 static const u8 *req_smp[4], *req_song; static u16 req_len[4];
 static void sfx(const u8 *smp, u16 len, u16 ch) { req_smp[ch] = smp; req_len[ch] = len; }
 
@@ -278,7 +279,7 @@ static void stream(u16 frame, u16 tile)
 {
     const Frame *f = &frames[frame];
     DMA_queueDma(DMA_VRAM, (void*) (bike_tiles + f->first * 32), tile * 32, f->count * 16, 2);
-    tile_budget -= f->count * 32;
+    u16 n = f->count * 32; tile_budget = n < tile_budget ? tile_budget - n : 0;
 }
 
 /* Rivals (3 teams) and the roadside objects (some 30 sizes each, scen_frame[]) are streamed from ROM into a pool of
@@ -386,7 +387,7 @@ static __attribute__((noinline)) void draw_kerbs(s32 cam)
 {
     u16 b = (u16) divu16(cam, KERB_STEP), z = (u16) (KERB_STEP - (u16) (cam - mulu16(b, KERB_STEP))), n;
     s16 x, y;
-    s16 vr = roll > 26 ? 2 : roll < -26 ? 0 : 1;
+    s16 vr = roll > 24 ? 2 : roll < -24 ? 0 : 1;
     b++;
     for (n = 0; n < 8; n++, b++, z += KERB_STEP)
     {
@@ -516,11 +517,12 @@ static __attribute__((noinline)) void draw_far(void)
     s16 i, vx = road_far_x();
     s16 y0 = horizon_y, x0 = 160 - (s16) (((s32) GROUND_DY * r_sin) >> 14);
     s16 t = (s16) (((s32) r_sin * 2) >> 7);      /* tan, 8 bits */
+    s16 dip = ((t < 0 ? -t : t) >> 5) - 5;       /* no gap below them on the slope */
     for (i = 0; i < 8; i++)
     {
         s16 x = ((i * 64 + yaw + ((i & 3) * 9)) & 511) - 80;
         if (x > 340 || (x > vx - 26 && x < vx + 26)) continue;
-        spr_add(FR_HILL + (i & 1), T_SHEET, x, y0 - (s16) (mul16(x - x0, t) >> 8) - 5, A_PAL(1));
+        spr_add(FR_HILL + (i & 1), T_SHEET, x, y0 - (s16) (mul16(x - x0, t) >> 8) + dip, A_PAL(1));
     }
     for (i = 0; i < 2; i++)
     {
@@ -554,24 +556,28 @@ static __attribute__((noinline)) void draw_hud_sprites(void)
     spr_add(FR_MAP, T_SHEET, 250, 60, 0);
 }
 
+static u16 pose;
+static void pick_pose(void)                      /* before anything else is streamed: this one cannot wait */
+{   /* with some play, so that it does not flicker between two drawings */
+    s16 al = lean < 0 ? -lean : lean;
+    if (al > pose * 13 + 9 || al + 9 < pose * 13) pose = (al + 6) / 13;
+    if (al >= 62 || pose > 5) pose = 5; else if (al < 5) pose = 0;
+    if (state == ST_CRASH) pose = st_timer < 44 ? 5 - ((st_timer >> 2) & 1) : 0;
+    if (pose + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + pose, T_PLAYER); pframe_vram = pose + FR_PLAYER; }
+}
+
 static __attribute__((noinline)) void draw_player(void)
 {
-    s16 al = lean < 0 ? -lean : lean, y = HORIZON + GROUND_DY - (shake ? 1 : 0);
-    static u16 pose;                                            /* with some play, so that it does not flicker between two drawings */
-    if (al > pose * 13 + 9 || al + 9 < pose * 13) pose = (al + 6) / 13;
-    if (al >= 62) pose = 5; else if (al < 5) pose = 0;
-    u16 f = pose; if (f > 5) f = 5;
+    s16 y = HORIZON + GROUND_DY - (shake ? 1 : 0); u16 f = pose;
     u16 fl = lean > 0 ? A_FLIP : 0;
     if (state == ST_CRASH)
     {   /* tumbling */
         u16 t = st_timer >> 2;
-        if (st_timer < 44) { f = 5 - (t & 1); fl = (t & 2) ? A_FLIP : 0; y -= (t & 1) * 5; spr_add(FR_SMOKE + ((t + 1) % 3), T_SHEET, 134 + (hash(t) & 50), y - 10, A_PAL(1)); }
-        else f = 0;
+        if (st_timer < 44) { fl = (t & 2) ? A_FLIP : 0; y -= (t & 1) * 5; spr_add(FR_SMOKE + ((t + 1) % 3), T_SHEET, 134 + (hash(t) & 50), y - 10, A_PAL(1)); }
         if (st_timer >= 44 && (tick & 2)) return;               /* blinking back to life */
     }
     else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
     else if (f == 5 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
-    if (f + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + f, T_PLAYER); pframe_vram = f + FR_PLAYER; }
     spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
 }
 
@@ -579,6 +585,7 @@ static __attribute__((noinline)) void draw_scene(void)
 {
     s32 cam = wrap(ppos - CAM_BACK);
     tile_budget = 4300;
+    pick_pose();
     road_setup(cam, px, roll, shake);
     road_raster();
     spr_begin();
@@ -595,24 +602,41 @@ static __attribute__((noinline)) void draw_scene(void)
     hud_update();
 }
 
-/* called at the very start of vblank */
-static __attribute__((noinline)) void commit(void)
+/* Sound driver calls wait for the Z80 with interrupts masked, for up to a dozen lines or more: fatal for the raster code.
+ * So they are made from the V-int of the vblank in the middle of a game frame, the one without any transfers. */
+static volatile u16 snd_ok;
+void sound_vint(void)
+{
+    if (!snd_ok) return;
+    if (req_song) { XGM2_play(req_song); req_song = NULL; }
+    if (req_smp[2]) { XGM2_playPCM(req_smp[2], req_len[2], SOUND_PCM_CH2); req_smp[2] = NULL; }
+    if (req_smp[3]) { XGM2_playPCM(req_smp[3], req_len[3], SOUND_PCM_CH3); req_smp[3] = NULL; }
+}
+
+/* Everything is queued while the picture is still being displayed: vblank is just long enough for the transfers. */
+static u16 queued;
+static __attribute__((noinline)) void prepare(void)
 {
     u16 i;
     static u16 line0[16];                                       /* whole line every time: also repairs stray writes */
     for (i = 0; i < 16; i++) line0[i] = game_pal[i];
     DMA_queueDmaFast(DMA_CRAM, line0, 0, 16, 2);
-    raster_flip();
+    raster_queue();
     for (i = 0; win_dirty >> i; i++) if (win_dirty & (1 << i)) DMA_queueDmaFast(DMA_VRAM, win[i], VR_WINDOW + i * 128, 40, 2);
     win_dirty = 0;
     if (bar_dirty) { DMA_queueDmaFast(DMA_VRAM, bar[0], VR_PLANE_A + 30 * 256, 40, 2); DMA_queueDmaFast(DMA_VRAM, bar[1], VR_PLANE_A + 31 * 256, 40, 2); bar_dirty = 0; }
+    queued = 1;
+}
+
+/* called at the very start of vblank */
+static __attribute__((noinline)) void commit(void)
+{
+    if (!queued) prepare();
+    queued = 0;
+    raster_flip();
     DMA_flushQueue();
     *((vu16*) VDP_CTRL_PORT) = 0x8F00; *((vu32*) VDP_CTRL_PORT) = 0x40000010;      /* park the port on VSRAM */
     JOY_update();                                               /* SGDK only polls from SYS_doVBlankProcess() */
-    /* no VDP access from here on: these may wait for the Z80 until the raster code is running */
-    if (req_song) { XGM2_play(req_song); req_song = NULL; }
-    if (req_smp[2]) { XGM2_playPCM(req_smp[2], req_len[2], SOUND_PCM_CH2); req_smp[2] = NULL; }
-    if (req_smp[3]) { XGM2_playPCM(req_smp[3], req_len[3], SOUND_PCM_CH3); req_smp[3] = NULL; }
 }
 
 /* ------------------------------------------------------------- set up */
@@ -697,11 +721,15 @@ void race_run(u16 manual)
         /* 30 fps lock: flip on the 2nd vblank after the previous flip */
         dbg_frames++;
         if (vtimer - last >= 2) dbg_late++;
+        prepare();
+        while (vtimer - last < 1);
+        snd_ok = 0;                                     /* the next vblank is for the transfers */
         do { u32 t = vtimer; while (vtimer == t); } while (vtimer - last < 2);
         last = vtimer;
         commit();
+        snd_ok = 1;
         if ((state == ST_GOAL && (st_timer > 300 || (st_timer > 90 && PUSHED(BUTTON_START)))) || (state == ST_OVER && st_timer > 150)) break;
     }
-    raster_stop(); engine_off(); XGM2_stop();
+    raster_stop(); snd_ok = 0; engine_off(); XGM2_stop();
     VDP_setVerticalScroll(BG_A, 0); VDP_setWindowVPos(FALSE, 0);
 }

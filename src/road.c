@@ -25,7 +25,7 @@ __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
     s32 avg;
 
     cam_seg = seg; cam_x = camx;
-    r_sin = roll * 55;                                  /* 64 -> sin 12.4 deg */
+    r_sin = roll * ROLL_TAN;                            /* tan, 2.14: 64 -> 23.6 deg */
     pivot_x = 160 * 8 - sh14(mul16(GROUND_DY * 8, r_sin));
 
     /* x'' = curvature, y' = slope, both interpolated between segments */
@@ -57,8 +57,8 @@ __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
     at_hy = horizon_y << 3; at_camx = camx;
 }
 
-/* Camera roll.  cos is taken as 1 (2 % off at the 12 degree limit): the picture is sheared both
- * ways, which is also exactly what plane B does. */
+/* Camera roll: x += y tan, y -= x tan.  That is a true rotation enlarged by 1 / cos, so it holds at any
+ * angle, and it is exactly what plane B does. */
 static inline void rotate(s16 X, s16 Y, s16 *ox, s16 *oy)
 {
     *ox = X + sh14(mul16(Y, r_sin)) + pivot_x;
@@ -68,9 +68,8 @@ static inline void rotate(s16 X, s16 Y, s16 *ox, s16 *oy)
 s16 road_far_x(void) { s16 x, y; road_at(230 * 256); road_lat(0, &x, &y); return x; }
 
 /* polyline (near -> far) to x-per-line; returns the topmost line written */
-static __attribute__((noinline)) s16 scan_edge(const s16 *px, const s16 *py, s16 *out)
-{
-    s16 y = BAR_LINE - 1, i = NS - 2;
+static __attribute__((noinline)) s16 scan_edge(const s16 *px, const s16 *py, s16 *out, s16 y, s16 i)
+{   /* i + 2 points, from line y upwards */
     do
     {
         s16 x0 = *px++, y0 = *py++, y1 = *py, dy = y0 - y1;
@@ -103,6 +102,28 @@ static inline s16 *fill_b(s16 *hs, s16 n, s16 v)        /* n lines of plane B */
     return hs;
 }
 
+/* The edge on the inside of the corner.  At big angles it does not come down the screen: near the camera it
+ * rises again, out of the side of the picture, and everything below it is road.  far = value beyond that side. */
+static s16 inner_edge(s16 *ix, s16 *iy, s16 *in, s16 *ox, s16 *oy, s16 *out, s16 *ptop, s16 far)
+{
+    s16 m = 0, k, y = BAR_LINE - 1, e;
+    for (k = 1; k < NS; k++) if (iy[k] > iy[m]) m = k;
+    if (m == 0) return scan_edge(ix, iy, in, y, NS - 2);
+    if (iy[m] - iy[NS - 1] > 48)
+    {   /* it still comes down for a while */
+        e = iy[m] >> 3; if (e < TOP_LINE) e = TOP_LINE;
+        for (; y > e; y--) in[y] = far;
+        return scan_edge(ix + m, iy + m, in, y, NS - 2 - m);
+    }
+    /* it only rises: the other edge goes on round the far end and back along this one */
+    s16 cx[NS + 1], cy[NS + 1], *a = cx, *b = cy;
+    *a++ = ox[NS - 1]; *b++ = oy[NS - 1];
+    for (k = NS - 1; k >= 0; k--) { *a++ = ix[k]; *b++ = iy[k]; }
+    *ptop = e = scan_edge(cx, cy, out, *ptop - 1, NS - 1);
+    for (; y >= e; y--) in[y] = far;
+    return e;
+}
+
 __attribute__((noinline)) void road_raster(void)
 {
     s16 ax[NS], ay[NS], bx[NS], by[NS]; u16 i; s16 y;
@@ -123,7 +144,9 @@ __attribute__((noinline)) void road_raster(void)
         L = sh13(mul16(HALF_W, sc)); d = sh14(mul16(L, r_sin));
         ax[i] = cxp - L; ay[i] = cyp + d; bx[i] = cxp + L; by[i] = cyp - d;
     }
-    s16 ta = scan_edge(ax, ay, lx), tb = scan_edge(bx, by, rx);
+    s16 ta, tb;
+    if (r_sin >= 0) { ta = scan_edge(ax, ay, lx, BAR_LINE - 1, NS - 2); tb = inner_edge(bx, by, rx, ax, ay, lx, &ta, 640); }
+    else            { tb = scan_edge(bx, by, rx, BAR_LINE - 1, NS - 2); ta = inner_edge(ax, ay, lx, bx, by, rx, &tb, -320); }
     s16 top = ta;
     if (tb < ta) { s16 v = lx[ta]; for (y = ta - 1; y >= tb; y--) lx[y] = v; top = tb; }
     else         { s16 v = rx[tb]; for (y = tb - 1; y >= ta; y--) rx[y] = v; }
@@ -135,6 +158,43 @@ __attribute__((noinline)) void road_raster(void)
     for (; y < top; y++) { *vs++ = -y; *hs++ = 0; }
     const s16 *l = lx + y, *r = rx + y;
     s16 n = BAR_LINE - 1 - y;
+    if (r_sin > 1000 || r_sin < -1000)
+    {   /* Leaning: the width changes by more than 4 px a line, but the row can only be chosen on even lines (odd ones get
+         * the next row).  So hang the picture on the outer edge, which is the long one, with the row really shown.
+         * Where the inner edge is out of sight the width is free: take the row whose shade suits the distance. */
+        s16 nat = (y - horizon_y) * 5, w, q, t, k = r_sin > 0 ? 336 : 16;
+        if (y & 1) { s16 c = r_sin > 0 ? *l : *r; l++; r++; *hs++ = c - 512; *vs++ = -y; y++; n--; nat += 5; }
+        n = (n + 1) >> 1;                                       /* pairs of lines; the last is an even one */
+        /* first line: row = min(w, max(needed, nat)) / 4; q = width needed to reach the side of the screen */
+#define ROW  "   cmp.w %[q],%[w]\n ble.s 3f\n cmp.w %[nat],%[q]\n bge.s 2f\n move.w %[nat],%[q]\n" \
+             "2: cmp.w %[q],%[w]\n ble.s 3f\n move.w %[q],%[w]\n" \
+             "3: asr.w #2,%[w]\n bpl.s 4f\n moveq #0,%[w]\n" \
+             "4: cmp.w #238,%[w]\n ble.s 5f\n move.w #238,%[w]\n5:\n"
+#define TAIL "   sub.w %[y],%[w]\n move.w %[w],(%[vs])+\n addq.l #2,%[vs]\n addq.w #2,%[y]\n add.w #10,%[nat]\n dbra %[n],1b"
+#define REGS : [l] "+a" (l), [r] "+a" (r), [hs] "+a" (hs), [vs] "+a" (vs), [y] "+d" (y), [n] "+d" (n), [nat] "+d" (nat), \
+               [w] "=&d" (w), [q] "=&d" (q), [t] "=&d" (t) : [k] "r" (k) : "cc", "memory"
+        if (--n >= 0)
+        {
+            if (r_sin > 0) asm volatile (
+                "1: move.w (%[l])+,%[t]\n move.w (%[r])+,%[w]\n addq.l #2,%[r]\n"
+                "   cmp.w #-630,%[t]\n bge.s 6f\n move.w #-630,%[t]\n"
+                "6: sub.w %[t],%[w]\n move.w %[k],%[q]\n sub.w %[t],%[q]\n" ROW
+                "   add.w %[w],%[t]\n add.w %[w],%[t]\n sub.w #512,%[t]\n move.w %[t],(%[hs])+\n"
+                "   move.w (%[l])+,%[t]\n cmp.w #-630,%[t]\n bge.s 7f\n move.w #-630,%[t]\n"
+                "7: add.w %[w],%[t]\n add.w %[w],%[t]\n sub.w #510,%[t]\n move.w %[t],(%[hs])+\n" TAIL REGS);
+            else asm volatile (
+                "1: move.w (%[r])+,%[t]\n move.w (%[l])+,%[q]\n addq.l #2,%[l]\n"
+                "   cmp.w #950,%[t]\n ble.s 6f\n move.w #950,%[t]\n"
+                "6: move.w %[t],%[w]\n sub.w %[q],%[w]\n move.w %[k],%[q]\n add.w %[t],%[q]\n" ROW
+                "   sub.w %[w],%[t]\n sub.w %[w],%[t]\n sub.w #512,%[t]\n move.w %[t],(%[hs])+\n"
+                "   move.w (%[r])+,%[t]\n cmp.w #950,%[t]\n ble.s 7f\n move.w #950,%[t]\n"
+                "7: sub.w %[w],%[t]\n sub.w %[w],%[t]\n sub.w #514,%[t]\n move.w %[t],(%[hs])+\n" TAIL REGS);
+        }
+#undef ROW
+#undef TAIL
+#undef REGS
+        n = -1;
+    }
     while (n >= 0)
     {   /* normal lines: scroll = middle - 512, row = width / 4 */
         s16 w, c;
@@ -145,12 +205,12 @@ __attribute__((noinline)) void road_raster(void)
             "   lsr.w #2,%[w]\n sub.w %[y],%[w]\n move.w %[w],(%[vs])+\n addq.w #1,%[y]\n"
             "   dbra %[n],1b\n2:"
             : [l] "+a" (l), [r] "+a" (r), [hs] "+a" (hs), [vs] "+a" (vs), [y] "+d" (y), [n] "+d" (n), [w] "=&d" (w), [c] "=&d" (c)
-            : [lim] "r" ((s16) 956), [m] "r" ((s16) -512) : "cc", "memory");
+            : [lim] "r" ((s16) 952), [m] "r" ((s16) -512) : "cc", "memory");
         if (n < 0) break;
         /* wider than the art (or folded over): keep the visible edge */
         s16 a = l[-1], b = r[-1];
         if (b < a) { w = 1; c = a; }
-        else { w = 239; if (a > -40) c = a + 478; else if (b < 360) c = b - 478; else c = 160; }
+        else { w = 238; if (a > -40) c = a + 476; else if (b < 360) c = b - 476; else c = 160; }
         *hs++ = c - 512; *vs++ = w - y; y++; n--;
     }
     for (y = BAR_LINE; y < 224; y++) { *hs++ = 0; *vs++ = 240 - BAR_LINE; }
@@ -165,14 +225,15 @@ __attribute__((noinline)) void road_raster(void)
     {
         s16 sn = r_sin < 0 ? -r_sin : r_sin, x0 = pivot_x >> 3;
         s16 q = div16(16384L << 5, sn), t = sn >> 6;           /* 1/tan 11.5, tan 8.8 */
+        s16 sf = 11; if (sn > 1100) { q = div16(16384L << 9, sn); sf = 7; }     /* steep: more digits */
         /* lines where the border enters / leaves the 320 pixels */
         s16 u0 = (s16) (mul16(r_sin > 0 ? 324 - x0 : x0 + 4, t) >> 8), u1 = (s16) (mul16(r_sin > 0 ? x0 + 4 : 324 - x0, t) >> 8);
         s16 a = horizon_y - u0, b = horizon_y + u1, sky, gnd, bias;
         if (a < 0) a = 0;
         if (b > 224) b = 224;
-        s32 st = (s32) q << 11, acc = ((s32) x0 << 16);
-        if (r_sin > 0) { acc += mul16(horizon_y - a, q) << 11; st = -st; bias = -512; sky = 330 - 512; gnd = -10 - 512; }
-        else           { acc -= mul16(horizon_y - a, q) << 11; bias = 0; sky = -10; gnd = 330; }
+        s32 st = (s32) q << sf, acc = ((s32) x0 << 16);
+        if (r_sin > 0) { acc += mul16(horizon_y - a, q) << sf; st = -st; bias = -512; sky = 330 - 512; gnd = -10 - 512; }
+        else           { acc -= mul16(horizon_y - a, q) << sf; bias = 0; sky = -10; gnd = 330; }
         hs = fill_b(hs, a, sky);
         acc += (s32) bias << 16;
         if ((n = b - a - 1) >= 0)

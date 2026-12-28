@@ -1,5 +1,6 @@
 #include "game.h"
 #include "resources.h"
+#include "songs.h"
 
 static void text(u16 x, u16 y, const char *s, u16 on)
 {
@@ -29,7 +30,7 @@ u16 title_run(void)
     VDP_setBackgroundColor(13); PAL_setColor(13, 0x420);
     VDP_setEnable(TRUE);
     XGM2_play(bgm_title);
-    text(3, 26, "FAN MADE HOMEBREW 2026", 1);
+    text(3, 26, "HOMEBREW 2026", 1);
     text(3, 21, "SUZUKA  4 LAPS", 1);
     while (TRUE)
     {

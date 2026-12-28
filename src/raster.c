@@ -26,6 +26,7 @@ static void on_vint(void)
     if (!running) return;
     *((vu16*) VDP_CTRL_PORT) = hint_first;              /* two of these periods end on the last sky line */
     SYS_setHIntCallback(hint_stage0);
+    sound_vint();
 }
 
 void raster_init(void)
@@ -43,10 +44,14 @@ void raster_init(void)
 void raster_start(void) { running = 1; on_vint(); VDP_setHInterrupt(TRUE); }
 void raster_stop(void)  { running = 0; VDP_setHInterrupt(FALSE); }
 
-__attribute__((noinline)) void raster_flip(void)
+void raster_queue(void)                         /* any time before raster_flip() */
 {
     DMA_queueDmaFast(DMA_VRAM, hsa_tab, VR_HSCROLL, 224, 4);
     DMA_queueDmaFast(DMA_VRAM, hsb_tab, VR_HSCROLL + 2, 224, 4);
+}
+
+__attribute__((noinline)) void raster_flip(void)
+{
     vs_shown = (u32) (vs_tab + (sky_rows - 7) * 8) | 0xFF0000;
     hint_first = 0x8A00 + sky_rows * 4 - 1;
     *((vu16*) VDP_CTRL_PORT) = hint_first;

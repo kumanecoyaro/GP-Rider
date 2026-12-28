@@ -4,6 +4,7 @@ rescomp turns the .vgm files into XGM2 data.  The PSG is left free: the game dri
 import os, struct, wave
 import numpy as np
 R = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..') + '/res/'
+M = R + '../music/'
 for d in ('music', 'sfx'): os.makedirs(R + d, exist_ok=True)
 SR = 13300; rng = np.random.default_rng(2)
 
@@ -143,7 +144,7 @@ gj = dict(spd=6, start=0, tracks={0: ('bass', 0, 0xC0, 'c2:4 c3:2 c2:2 d2:4 d3:2
  drums='c...s...k...s...k.k.ssttc...............')
 
 if __name__ == '__main__':
-    play(race, R + 'music/race.vgm'); play(ttl, R + 'music/title.vgm'); play(gj, R + 'music/goal.vgm', loop=False)
+    play(race, M + 'race.vgm'); play(ttl, M + 'title.vgm'); play(gj, R + 'music/goal.vgm', loop=False)
     def wav(n, x, g=.9):
         x = np.r_[x, np.zeros(-len(x) % 256)]; w = wave.open(R + 'sfx/%s.wav' % n, 'wb'); w.setnchannels(1); w.setsampwidth(1); w.setframerate(SR)
         w.writeframes((np.clip(x / abs(x).max() * g, -1, 1) * 127 + 128).astype(np.uint8).tobytes()); w.close()

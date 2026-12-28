@@ -42,9 +42,9 @@ extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, ba
 #define CH8H "123456"
 #define N_PLANE_TILES 95
 #define N_FONT_TILES 182
-#define N_SHEET_TILES 654
-#define N_TITLE_TILES 357
-#define PLAYER_TILES 103
-#define RIVAL_TILES 74
+#define N_SHEET_TILES 672
+#define N_TITLE_TILES 412
+#define PLAYER_TILES 102
+#define RIVAL_TILES 80
 #define NEEDLE_TILES 6
 #endif

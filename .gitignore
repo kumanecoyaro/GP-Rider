@@ -2,3 +2,7 @@ out/
 __pycache__/
 *.o
 res/resources.h
+res/songs.*
+local_music/
+*.bin
+!res/*.bin

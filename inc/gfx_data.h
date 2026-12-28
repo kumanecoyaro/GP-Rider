@@ -9,7 +9,7 @@ extern const Frame frames[];
 extern const u16 game_pal[64], title_pal[64];
 #define FR_PLAYER 113
 #define FR_RIVAL 121
-#define FR_NEEDLE 193
+#define FR_NEEDLE 211
 #define FR_KERB 0
 #define FR_PATCH 21
 #define FR_HILL 95
@@ -22,6 +22,8 @@ extern const u16 game_pal[64], title_pal[64];
 #define FR_LAMP 110
 extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, bale by size in pixels */
 #define FR_STREAM 113                    /* frames from here on live in ROM (bike_tiles) */
+#define N_RIVAL_SIZE 10
+extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */
 #define TI_FONT8 0
 #define TI_FONT8Y 45
 #define TI_FONT16 58
@@ -46,6 +48,6 @@ extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, ba
 #define N_SHEET_TILES 668
 #define N_TITLE_TILES 1190
 #define PLAYER_TILES 110
-#define RIVAL_TILES 52
+#define RIVAL_TILES 104
 #define NEEDLE_TILES 6
 #endif

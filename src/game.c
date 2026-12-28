@@ -346,7 +346,6 @@ static Ent *pool_near(u16 f, u16 lo, u16 hi)
     return b;
 }
 
-static const u16 rv_z[8] = { 1690, 2180, 2850, 3850, 5200, 7300, 10500, 65535 };
 static s16 traffic;                             /* machines on screen: the far road pieces give way to them */
 static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
 {   /* front = 1: machines nearer than the player */
@@ -369,11 +368,11 @@ static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
     {
         if (front ? zz[i] >= CAM_BACK : zz[i] < CAM_BACK) continue;
         Rider *r = who[i]; u16 z = zz[i], sz = 0, id = r - rv; s16 x, y;
-        while (z > rv_z[sz]) sz++;
+        while (z > rival_z[sz]) sz++;
         s16 l = r->lean, al = l < 0 ? -l : l;
-        u16 team = FR_RIVAL + (id % 3) * 24, f = team + sz * 3 + (al < 12 ? 0 : al < 38 ? 1 : 2);     /* red, yellow, green */
+        u16 team = FR_RIVAL + (id % 3) * (N_RIVAL_SIZE * 3), f = team + sz * 3 + (al < 12 ? 0 : al < 38 ? 1 : 2);     /* red, yellow, green */
         Ent *e = pool_get(f, 0x7FFF);
-        if (!e) e = pool_near(f, team, team + 23);
+        if (!e) e = pool_near(f, team, team + N_RIVAL_SIZE * 3 - 1);
         if (!e) continue;
         road_at(z); road_lat(r->x, &x, &y);
         spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (l > 0 ? A_FLIP : 0));

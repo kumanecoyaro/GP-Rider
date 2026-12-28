@@ -273,6 +273,9 @@ static __attribute__((noinline)) void move_rivals(void)
 }
 
 /* ------------------------------------------------------------- drawing */
+/* upright machines are one half and its mirror image already, marked in the first piece: they are never flipped */
+static inline u16 flip_of(u16 frame) { return ~frames[frame].p->tile & A_FLIP; }
+
 #define CAM_BACK 1346                           /* camera is 5.26 m behind the player */
 
 static u16 tile_budget;                         /* bytes of streaming allowed this frame */
@@ -375,7 +378,7 @@ static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
         if (!e) e = pool_near(f, team, team + N_RIVAL_SIZE * 3 - 1);
         if (!e) continue;
         road_at(z); road_lat(r->x, &x, &y);
-        spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (l > 0 ? A_FLIP : 0));
+        spr_add(e->frame, T_POOL + e->page * 8, x, y, A_PAL(3) | (l > 0 ? flip_of(e->frame) : 0));
     }
 }
 
@@ -583,6 +586,7 @@ static __attribute__((noinline)) void draw_player(void)
     }
     else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
     else if (f == N_POSE - 1 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
+    if (fl) fl = flip_of(FR_PLAYER + f);
     spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
 }
 

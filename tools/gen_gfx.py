@@ -59,6 +59,17 @@ class Sheet:
                     for ty in range(t.shape[0]): s.tiles.append(t[ty, tx].tobytes())
         s.frames.append((first, len(s.tiles) - first, pcs)); return len(s.frames) - 1
 
+    def add_sym(s, half, ay):
+        """half = the right half of a symmetric drawing, starting at its axis.  Only that is stored; the left one is the same tiles
+        h-flipped.  Bit 11 in the tile number of the first piece tells the game not to flip such a frame as a whole."""
+        n, k = s.add(np.concatenate([half[:, ::-1], half], 1), half.shape[1], ay), len(s.tiles); whole = s.frames.pop()
+        t = s.tiles[whole[0]:]; del s.tiles[whole[0]:]
+        s.add(half, 0, ay); f, c, pcs = s.frames.pop()
+        if 2 * len(pcs) > len(whole[2]) and whole[1] - c < 8:       # small ones: not worth the additional sprites
+            del s.tiles[f:]; s.tiles += t; s.frames.append(whole)
+        else: s.frames.append((f, c, [(-x - w * 8, y, w, h, q | 0x800) for x, y, w, h, q in pcs] + pcs))
+        return n
+
 
 def poly(w, h, layers, ss=4):
     """layers: [(points, index)] anti-alias free majority downsample"""
@@ -431,15 +442,20 @@ def main():
         else: B.tool(); R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
         ttl = title(); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet()
-    fr['PLAYER'] = [bikes.add(R[i][0], 122 - round(43 * SIZE * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
-    fr['RIVAL'] = [bikes.add(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
+    up = lambda img, ax, ay: bikes.add_sym(img[:, int(ax):], ay)         # upright: symmetric, so that flipping changes nothing
+    fr['PLAYER'] = [(bikes.add if i else up)(R[i][0], 122 - round(43 * SIZE * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
+    fr['RIVAL'] = [(bikes.add if i % 3 else up)(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
     if LOCAL:
-        bikes = Sheet(); A = LOCAL['anchor']; O = [shrink(o, round(o.shape[1] * SIZE), round(o.shape[0] * SIZE), LOCAL['pal_p']) for o in LOCAL['player']]; R = [[o] for o in O]
-        fr['PLAYER'] = [bikes.add(o, a[0] * SIZE, a[1] * SIZE) for o, a in zip(O, A)]; fr['RIVAL'] = []
+        bikes = Sheet(); A = LOCAL['anchor']; half = lambda o: o[:, A[0][0] - 1:]          # with the exhaust; - 1 = the middle of the tyre
+        O = [shrink(o, round(o.shape[1] * SIZE), round(o.shape[0] * SIZE), LOCAL['pal_p']) for o in LOCAL['player']]; R = [[o] for o in O]
+        h_ = half(LOCAL['player'][0]); h_ = shrink(h_, round(h_.shape[1] * SIZE), O[0].shape[0], LOCAL['pal_p'])
+        fr['PLAYER'] = [bikes.add_sym(h_, A[0][1] * SIZE)] + [bikes.add(o, a[0] * SIZE, a[1] * SIZE) for o, a in zip(O[1:], A[1:])]; fr['RIVAL'] = []
+        R[0] = [np.concatenate([h_[:, ::-1], h_], 1)]
         for t in range(3):
             for s in rv_px:
-                for o, a in zip(LOCAL['rivals'][t], (A[0], A[1], A[3])):
-                    k = s / 70.; h, w = o.shape; q = shrink(o, round(w * k), round(h * k), LOCAL['pal_r']); fr['RIVAL'].append(bikes.add(q, a[0] * k, a[1] * k))
+                k = s / 70.; h_ = half(LOCAL['rivals'][t][0]); fr['RIVAL'].append(bikes.add_sym(shrink(h_, max(1, round(h_.shape[1] * k)), round(h_.shape[0] * k), LOCAL['pal_r']), A[0][1] * k))
+                for o, a in zip(LOCAL['rivals'][t][1:], (A[1], A[3])):
+                    h, w = o.shape; q = shrink(o, round(w * k), round(h * k), LOCAL['pal_r']); fr['RIVAL'].append(bikes.add(q, a[0] * k, a[1] * k))
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
     fr['KERB'] = [sheet.add(*k_) for k_ in krb]

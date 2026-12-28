@@ -4,6 +4,8 @@
 #include <genesis.h>
 #define N_SEG 726              /* 8 m each */
 extern const s16 trk_curve[N_SEG + 40], trk_slope[N_SEG + 40];   /* first 40 repeated */
-extern const u8 trk_left[N_SEG], trk_right[N_SEG], trk_mapx[N_SEG], trk_mapy[N_SEG];
+/* walls 0 = none, else kind + 1; single things: 3 bits left, 3 bits right; things across; ferris wheel: x on the screen, size */
+extern const u8 trk_left[N_SEG], trk_right[N_SEG], trk_obj[N_SEG], trk_over[N_SEG], trk_wsize[N_SEG]; extern const s16 trk_wheel[N_SEG];
+extern const u8 trk_mapx[N_SEG], trk_mapy[N_SEG];
 extern const u16 trk_vmax[N_SEG];
 #endif

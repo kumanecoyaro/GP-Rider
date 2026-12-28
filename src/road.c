@@ -3,12 +3,12 @@
 #include "game.h"
 
 #define GRID 31                                         /* 8 m steps -> 248 m */
-#define NS   13
+#define NS   11
 #define HP(z) (s16) (HALF_W * 65536.0 / (z) / 8192)
-static const s16 half_px[NS] = { HP(4.6), HP(6.0), HP(8.0), HP(11.0), HP(15.0), HP(20.0), HP(28.0), HP(40.0), HP(56.0), HP(80.0), HP(115.0), HP(165.0), HP(235.0) };    /* half the road, 1/8 px */
+static const s16 half_px[NS] = { HP(4.6), HP(7.0), HP(11.0), HP(17.0), HP(25.0), HP(36.0), HP(52.0), HP(75.0), HP(110.0), HP(160.0), HP(235.0) };    /* half the road, 1/8 px */
 static s16 samp_y[NS]; s16 road_crest[NS + 1];     /* height of the road on the screen; the highest point so far, 1/8 px */
 __attribute__((externally_visible, used)) s16 at_up;     /* road_at(): the same for that distance */
-const u8 road_near[32] = { 0, 3, 5, 6, 7, 8, 8, 9, 9, 9, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 12, 12, 12, 12, 12, 12, 12, 13, 13 };        /* samples up to z >> 11 */
+const u8 road_near[32] = { 0, 2, 3, 4, 5, 6, 6, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11 };        /* samples up to z >> 11 */
 
 __attribute__((externally_visible, used)) s16 r_sin; s16 horizon_y; s16 world_hy; static s16 road_hy;      /* top of the ground as drawn, the true horizon, and eye level along the road */
 static s16 pitch; static u16 pitch_ok;           /* camera pitch, slope * 8 */
@@ -23,8 +23,7 @@ __attribute__((externally_visible, used)) s16 at_x, at_y, at_sc, at_hy, at_camx;
 /* sample distances for the edges, with scale = 256 / z as 8.8 */
 #define SM(z) { (u16) ((z) / 8), (u16) (((z) / 8 - (int) ((z) / 8)) * 256), (s16) (65536.0 / (z)) }
 static const struct { u16 k, f; s16 sc; } samp[NS] = {
-SM(4.6), SM(6.0), SM(8.0), SM(11.0), SM(15.0), SM(20.0), SM(28.0),
-    SM(40.0), SM(56.0), SM(80.0), SM(115.0), SM(165.0), SM(235.0) };
+    SM(4.6), SM(7.0), SM(11.0), SM(17.0), SM(25.0), SM(36.0), SM(52.0), SM(75.0), SM(110.0), SM(160.0), SM(235.0) };
 
 __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
 {
@@ -228,20 +227,22 @@ __attribute__((noinline)) void road_raster(void)
     s16 *hs = hsa_tab + y, *vs = vs_tab + (y - TOP_LINE);
     for (; y < top; y++) { *vs++ = -y; *hs++ = 0; }
     const s16 *l = lx + y, *r = rx + y;
-    s16 n = BAR_LINE - 1 - y;
+    s16 full = BAR_LINE, n;                      /* from here down there is nothing but road */
+    while (full - 8 > y + 1 && lx[full - 8] <= -40 && rx[full - 8] >= 360) full -= 8;
+    n = full - 1 - y;
     if (r_sin > 1000 || r_sin < -1000)
     {   /* Leaning: the width changes by more than 4 px a line, but the row can only be chosen on even lines (odd ones get
          * the next row).  So hang the picture on the outer edge, which is the long one, with the row really shown.
          * Where the inner edge is out of sight the width is free: take the row whose shade suits the distance. */
-        s16 nat = (y - road_hy) * 5, w, q, t, k = r_sin > 0 ? 336 : 16;
-        if (y & 1) { s16 c = r_sin > 0 ? *l : *r; l++; r++; *hs++ = c - 512; *vs++ = -y; y++; n--; nat += 5; }
+        s16 nat = (y - road_hy) * 7, w, q, t, k = r_sin > 0 ? 336 : 16;
+        if (y & 1) { s16 c = r_sin > 0 ? *l : *r; l++; r++; *hs++ = c - 512; *vs++ = -y; y++; n--; nat += 7; }
         n = (n + 1) >> 1;                                       /* pairs of lines; the last is an even one */
         /* first line: row = min(w, max(needed, nat)) / 4; q = width needed to reach the side of the screen */
 #define ROW  "   cmp.w %[q],%[w]\n ble.s 3f\n cmp.w %[nat],%[q]\n bge.s 2f\n move.w %[nat],%[q]\n" \
              "2: cmp.w %[q],%[w]\n ble.s 3f\n move.w %[q],%[w]\n" \
              "3: asr.w #2,%[w]\n bpl.s 4f\n moveq #0,%[w]\n" \
              "4: cmp.w #238,%[w]\n ble.s 5f\n move.w #238,%[w]\n5:\n"
-#define TAIL "   sub.w %[y],%[w]\n move.w %[w],(%[vs])+\n addq.l #2,%[vs]\n addq.w #2,%[y]\n add.w #10,%[nat]\n dbra %[n],1b"
+#define TAIL "   sub.w %[y],%[w]\n move.w %[w],(%[vs])+\n addq.l #2,%[vs]\n addq.w #2,%[y]\n add.w #14,%[nat]\n dbra %[n],1b"
 #define REGS : [l] "+a" (l), [r] "+a" (r), [hs] "+a" (hs), [vs] "+a" (vs), [y] "+d" (y), [n] "+d" (n), [nat] "+d" (nat), \
                [w] "=&d" (w), [q] "=&d" (q), [t] "=&d" (t) : [k] "r" (k) : "cc", "memory"
         if (--n >= 0)
@@ -281,8 +282,16 @@ __attribute__((noinline)) void road_raster(void)
         /* wider than the art (or folded over): keep the visible edge */
         s16 a = l[-1], b = r[-1];
         if (b < a) { w = 1; c = a; }
-        else { w = 238; if (a > -40) c = a + 476; else if (b < 360) c = b - 476; else c = 160; }
+        else { w = 238; if (a > -40) c = a + 476; else c = b - 476; }
         *hs++ = c - 512; *vs++ = w - y; y++; n--;
+    }
+    {
+        s16 w = (full - road_hy) * 7, k = (BAR_LINE - full) >> 1; y = full;
+        for (; k; k--)
+        {
+            s16 q = w >> 2; if (q < 88) q = 88; else if (q > 238) q = 238;
+            q -= y; hs[0] = hs[1] = 160 - 512; hs += 2; vs[0] = vs[1] = q; vs += 2; w += 14; y += 2;
+        }
     }
     for (y = BAR_LINE; y < 224; y++) { *hs++ = 0; *vs++ = 240 - BAR_LINE; }
 

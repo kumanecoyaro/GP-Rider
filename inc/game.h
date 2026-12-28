@@ -26,7 +26,8 @@ _Static_assert(T_POOL + 336 <= (VR_WINDOW / 32), "VRAM overflow");
 #define HORIZON     92
 #define GROUND_DY   112                 /* player's tyre is this far below the horizon */
 #define CAM_H       589                 /* 2.3 m in 1/256 m */
-#define HALF_W      1536                /* 6 m   in 1/256 m */
+#define HALF_W      2176                /* 8.5 m in 1/256 m */
+#define KERB_X      1766                /* 6.9 m: the kerbs stand on the asphalt, from here to its edge */
 #define TRACK_LEN   ((s32) N_SEG * 2048)        /* 1/256 m */
 #define ROLL_MAX    64
 #define ROLL_TAN    112                 /* camera roll per step of lean, tan 2.14: 64 steps = 23.6 degrees */
@@ -73,9 +74,9 @@ static inline void road_lat(s16 lat, s16 *sx, s16 *sy)          /* then cheap la
     s16 L = sh13(mul16(lat, at_sc));
     *sx = (at_x + L) >> 3; *sy = (at_y - sh14(mul16(L, r_sin))) >> 3;
 }
-static inline void road_edges(s16 *l, s16 *ly, s16 *r, s16 *ry)
+static inline void road_kerbs(s16 *l, s16 *ly, s16 *r, s16 *ry)
 {
-    s16 L = sh13(mul16(HALF_W, at_sc)), d = sh14(mul16(L, r_sin));
+    s16 L = sh13(mul16(KERB_X, at_sc)), d = sh14(mul16(L, r_sin));
     *l = (at_x - L) >> 3; *ly = (at_y + d) >> 3; *r = (at_x + L) >> 3; *ry = (at_y - d) >> 3;
 }
 s16  road_far_x(void);

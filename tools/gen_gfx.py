@@ -9,6 +9,7 @@ from multiprocessing import Pool
 import bike3d as B
 import title_pic
 from font57 import G as GLYPH
+import trackside as T
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); RES = ROOT + '/res/'
 # drawings taken from a recording (import_bike.py) go into a tree of their own that git ignores; without them: ours
@@ -20,7 +21,7 @@ if LOCAL:
 rng = np.random.default_rng(1990)
 
 # camera constants, shared with src/road.c -------------------------------
-F, CAMH, HALFW = 256.0, 2.3, 6.0
+F, CAMH, HALFW = 256.0, 2.3, 8.5
 SIZE = float(os.environ.get('BIKE_SIZE', .72))         # of all motorcycles; 1 = 105 px upright, .72 fits the 12 m wide road
 
 PAL0 = ['000', '000', '666', '888', '666', '444', 'EEE', 'AAA', '0EE', '08E', '00E', 'EC0', 'E60', '222', 'A88', '444']
@@ -39,16 +40,36 @@ def pack(img):
 class Sheet:
     def __init__(s): s.tiles = []; s.frames = []
 
+    PER_SPRITE = 8                                      # what a sprite is worth in tiles
+    even = False                                        # start every frame at an even tile
+
     def add(s, img, ax, ay):
         """img indices; (ax,ay) = anchor pixel.  returns frame number"""
         ys, xs = np.nonzero(img)
         x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
         W, H = -(-(x1 - x0) // 8) * 8, -(-(y1 - y0) // 8) * 8
         c = np.zeros((H, W), np.uint8); c[:y1 - y0, :x1 - x0] = img[y0:y1, x0:x1]
+        if s.even and len(s.tiles) & 1: s.tiles.append(bytes(32))
         pcs = []; first = len(s.tiles)
-        for py in range(0, H, 32):
-            for px in range(0, W, 32):
-                q = c[py:py + 32, px:px + 32]
+        # the grid, or upright strips cut wherever it takes the fewest sprites (up to 32 x 32) and tiles
+        grid = [(py, px, 32) for py in range(0, H, 32) for px in range(0, W, 32)]; c = np.pad(c, ((0, 32), (0, 32)))
+        def cost(l):
+            n = 0
+            for py, px, w in l:
+                yy, xx = np.nonzero(c[py:py + 32, px:px + w])
+                if len(yy): n += s.PER_SPRITE + (yy.max() // 8 + 1 - yy.min() // 8) * (xx.max() // 8 + 1 - xx.min() // 8)
+            return n
+        n_ = x1 - x0; best = [(0, None)] * (n_ + 33); on = c > 0; some = on.any(0)
+        for x in range(n_ - 1, -1, -1):
+            if not some[x]: best[x] = (best[x + 1][0], (1, None)); continue
+            for w in (8, 16, 24, 32):
+                yy = np.flatnonzero(on[:, x:x + w].any(1)); l = [(py, x, w) for py in range(yy[0], yy[-1] + 1, 32)]
+                k = cost(l) + best[min(x + w, n_)][0]
+                if w == 8 or k < best[x][0]: best[x] = (k, (w, l))
+        cols = []; x = 0
+        while x < n_: w, l = best[x][1]; cols += l or []; x += w
+        for py, px, w in min((grid, cols), key=cost):
+                q = c[py:py + 32, px:px + w]
                 if not q.any(): continue
                 yy, xx = np.nonzero(q)
                 a, b = yy.min() // 8 * 8, xx.min() // 8 * 8
@@ -87,25 +108,6 @@ def P(x, y, z, roll):
     X, Y = x * F / z, (CAMH - y) * F / z
     t = np.tan(roll)                                 # same shear as src/road.c
     return X + Y * t, Y - X * t
-
-
-KERB_Z = [6.6, 9, 12.5, 17.5, 25, 36, 54]
-KERB_ROLL = [-18, 0, 18]
-
-
-def kerb(z, roll):
-    """right hand kerb block; anchor = inner near corner on the ground"""
-    r = np.radians(roll); a, b, L, h = HALFW, HALFW + .88, min(2.0, z * .21), .17
-    if z > 20: L = 3.0
-    q = lambda x, y, zz: P(x, y, zz, r)
-    top = [q(a, h, z), q(b, h, z), q(b, h, z + L), q(a, h, z + L)]
-    front = [q(a, 0, z), q(b, 0, z), q(b, h, z), q(a, h, z)]
-    side = [q(a, 0, z), q(a, h, z), q(a, h, z + L), q(a, 0, z + L)]
-    ox, oy = q(a, 0, z)
-    sh = lambda pts: [(x - ox + 130, y - oy + 80) for x, y in pts]
-    im = poly(280, 160, [(sh(side), 15), (sh(front), 15), (sh(top), 14)])
-    if not im.any(): im[79, 130:132] = 14
-    return im, 130, 80
 
 
 PATCH_Z = [6, 8.5, 12, 17, 25, 38]
@@ -176,40 +178,14 @@ def shrink(big, w, h, pal):
     q = big[ys][:, xs].reshape(h, k, w, k).transpose(0, 2, 1, 3).reshape(h, w, -1); on = q > 0; n = on.sum(-1)
     m = (rgb[q] * on[..., None]).sum(2) / np.maximum(n, 1)[..., None]
     use = np.unique(big[big > 0]); o = use[((m[:, :, None] - rgb[use]) ** 2).sum(-1).argmin(-1)].astype(np.uint8); o[n * 2 < k * k] = 0
+    if not o.any(): o[:, w // 2] = np.bincount(big[big > 0]).argmax()        # too thin
     return o
 
 
-SCEN_PX = list(range(5, 15)) + list(range(16, 42, 2)) + list(range(43, 81, 3))      # up to 14 px: resident, above: streamed
-SCEN_MAX = (73, 80, 80, 55, 55)
-
-
-def board(kind):
-    im = Image.new('L', (128, 64), 0); d = ImageDraw.Draw(im)
-    d.rectangle([10, 44, 15, 63], fill=1); d.rectangle([112, 44, 117, 63], fill=1)
-    if kind == 0:
-        d.rectangle([0, 6, 127, 47], fill=6); d.rectangle([3, 9, 124, 44], fill=11); text_small(d, (13, 17), 'RIDERS', 6, 3)
-    else:
-        d.rectangle([0, 6, 127, 47], fill=13); d.rectangle([3, 9, 124, 44], fill=6); text_small(d, (13, 17), 'SUZUKA', 13, 3)
-    return np.array(im)
-
-
-def arrow():
-    """one bent arrow on a white board (points right)"""
-    ss = 4; im = Image.new('L', (64 * ss, 64 * ss), 0); d = ImageDraw.Draw(im); q = lambda *a: [(x * ss, y * ss) for x, y in a]
-    for x in (8, 50): d.rectangle([x * ss, 46 * ss, (x + 5) * ss, 63 * ss], fill=8)
-    d.rectangle([0, 0, 63 * ss, 50 * ss], fill=1); d.rectangle([0, 0, 60 * ss, 48 * ss], fill=6)
-    d.pieslice([9 * ss, 11 * ss, 75 * ss, 77 * ss], 180, 270, fill=13); d.pieslice([23 * ss, 25 * ss, 61 * ss, 63 * ss], 180, 270, fill=6)
-    d.rectangle([42 * ss, 8 * ss, 60 * ss, 48 * ss], fill=6); d.rectangle([9 * ss, 43 * ss, 42 * ss, 48 * ss], fill=6)
-    d.polygon(q((40, 5), (57, 18), (40, 31)), fill=13)
-    return np.array(im)[ss // 2::ss, ss // 2::ss]
-
-
-def bale():
-    im = Image.new('L', (64, 48), 0); d = ImageDraw.Draw(im)
-    d.rectangle([0, 10, 63, 47], fill=10); d.polygon([(0, 14), (8, 2), (63, 2), (63, 10), (56, 16), (0, 16)], fill=9)
-    d.rectangle([0, 14, 54, 45], fill=9); a = np.array(im); r = np.random.default_rng(3)
-    a[(r.random(a.shape) < .16) & (a == 9)] = 10; a[:, 26:29] = 8; a[45:48] = 8
-    return a
+SCEN_PX = list(range(5, 16)) + list(range(16, 42, 2)) + list(range(43, 78, 3)) + list(range(80, 125, 5))
+#        name     drawing             width / height, real height (m), largest size
+SCEN = [('TREE', lambda: tree(160)[0], .8, 6.0, 80), ('POLE', lambda: T.pole(160), .2, 8.5, 120), ('HUT', T.hut, 56 / 48, 2.8, 55),
+        ('TOWER', T.tower, .3, 13.0, 120), ('MARKER', T.marker, 60 / 72, 1.9, 40)]
 
 
 def hill(seed):
@@ -356,24 +332,22 @@ GREY = [13, 15, 2, 14, 7]                   # palette 0: 222 444 666 888 AAA
 
 def road_shade(s):
     """brightness of the asphalt where the road is 4*s px wide (= nearness): 1 = 444 far away ... 3 = 888 at the front"""
-    return 1 + 2 * min(1.0, max(0.0, (s - 24) / 118)) ** .8
+    return 1 + 2 * min(1.0, max(0.0, (s * 6 / HALFW - 24) / 118)) ** .8
 
 
 def road_plane():
     """1024x256: line s holds a road 4*s pixels wide, centred on x=512, dark far away and bright close by"""
-    W, H = 1024, 256; o = np.zeros((H, W), np.uint8); r = np.random.default_rng(41)
+    W, H = 1024, 256; o = np.zeros((H, W), np.uint8); r = np.random.default_rng(41); FULL = 8 * round(18 * HALFW / 6)
     # two 8 px wide textures; thresholds are shuffled per line so that every line has exactly its share of each grey
     for s in range(H):
-        k = road_shade(min(s, 143)) if s < 144 else 3.0
-        rr = r if s < 144 else np.random.default_rng(900 + s % 8)
+        k = road_shade(s) if s < FULL else 3.0
+        rr = r if s < FULL else np.random.default_rng(900 + s % 8)
         lv = min(int(k), 2); f = k - lv; th = np.concatenate([(rr.permutation(8) + .5) / 8 for _ in range(2)]); row = np.where(th < f, GREY[lv + 1], GREY[lv]).astype(np.uint8)
         for v in (0, 8):                                                     # a little still grain on top
             if s >= 24 and rr.random() < .45: row[v + rr.integers(8)] = GREY[max(0, round(k) - 1)]
         o[s] = np.tile(row, 64)
     for s in range(H):
-        half = 2 * s; o[s, :512 - half] = 0
-        th = 0 if s < 5 else 1 if s < 24 else 2 if s < 56 else 4 if s < 120 else 6
-        if th: o[s, 512 - half + th:512 - half + 2 * th] = 6
+        o[s, :512 - 2 * s] = 0                                                 # no line at the edge: the kerbs stand there
     o[:, 512:] = o[:, :512][:, ::-1]
     return o
 
@@ -424,8 +398,11 @@ def title():
 
 def main():
     track = json.load(open(ROOT + '/tools/track.json')); hdr = []; sheet = Sheet(); fr = {}
+    WJ = [(n, s_, j, k) for n in range(len(T.WALLS)) for j in range(len(T.ROLLS)) for s_ in range(len(T.SLOTS)) for k in range(4)]
+    OJ = [(k, i, d_) for k in range(len(T.OVER)) for d_ in T.ROLLS for i in range(len(T.OVER_Z))]
+    BJ = [(k, z, d_) for k in range(len(T.OVER) + 1) for d_ in T.ROLLS for z in T.BRIDGE_Z]; nw, no = len(WJ), len(OJ)
     with Pool(4) as p:
-        jk = p.starmap_async(kerb, [(z, r) for r in KERB_ROLL for z in KERB_Z]); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
+        jk = p.starmap_async(T.kerb, [(i, j, k) for j in range(len(T.ROLLS)) for i in range(len(T.KERB)) for k in range(len(T.KERB_C))]); jw = p.starmap_async(T.wall, WJ, chunksize=16); jo = p.starmap_async(T.gantry, OJ); jl = p.starmap_async(T.slice_, BJ); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
         # player: 9 lean steps streamed by DMA
         # lean, body offset, yaw.  The further it leans, the more it shows its side.  The camera rolls the other way on top of it
         pl = [(0, 0, 0), (7, .13, 0), (15, .29, 0), (24, .46, 0), (33, .62, 0), (42, .78, -1), (49, .91, -3), (54, 1, -9)]
@@ -440,13 +417,13 @@ def main():
         cf = os.path.join(tempfile.gettempdir(), 'gprider_%s.pkl' % key)
         if os.path.exists(cf): R = pickle.load(open(cf, 'rb'))
         else: B.tool(); R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
-        ttl = title(); krb, rp, bp = jk.get(), jr.get(), jb.get()
-    bikes = Sheet()
+        ttl = title(); side = jw.get() + jo.get() + jl.get(); krb, rp, bp = jk.get(), jr.get(), jb.get()
+    bikes = Sheet(); bikes.even = True
     up = lambda img, ax, ay: bikes.add_sym(img[:, int(ax):], ay)         # upright: symmetric, so that flipping changes nothing
     fr['PLAYER'] = [(bikes.add if i else up)(R[i][0], 122 - round(43 * SIZE * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
     fr['RIVAL'] = [(bikes.add if i % 3 else up)(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
     if LOCAL:
-        bikes = Sheet(); A = LOCAL['anchor']; half = lambda o: o[:, A[0][0] - 1:]          # with the exhaust; - 1 = the middle of the tyre
+        bikes = Sheet(); bikes.even = True; A = LOCAL['anchor']; half = lambda o: o[:, A[0][0] - 1:]          # with the exhaust; - 1 = the middle of the tyre
         O = [shrink(o, round(o.shape[1] * SIZE), round(o.shape[0] * SIZE), LOCAL['pal_p']) for o in LOCAL['player']]; R = [[o] for o in O]
         h_ = half(LOCAL['player'][0]); h_ = shrink(h_, round(h_.shape[1] * SIZE), O[0].shape[0], LOCAL['pal_p'])
         fr['PLAYER'] = [bikes.add_sym(h_, A[0][1] * SIZE)] + [bikes.add(o, a[0] * SIZE, a[1] * SIZE) for o, a in zip(O[1:], A[1:])]; fr['RIVAL'] = []
@@ -458,16 +435,19 @@ def main():
                     h, w = o.shape; q = shrink(o, round(w * k), round(h * k), LOCAL['pal_r']); fr['RIVAL'].append(bikes.add(q, a[0] * k, a[1] * k))
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
-    fr['KERB'] = [sheet.add(*k_) for k_ in krb]
     fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(2) for t in (0, .25) for z in PATCH_Z]
     assert all(len(sheet.frames[i][2]) == 1 for i in fr['PATCH'])      # game.c relies on it
-    scen = []                                            # [kind][px] -> (sheet, frame) of the best size
-    for big, asp, mx in zip((tree(160)[0], board(0), board(1), arrow(), bale()), (.8, 2, 2, 1, 4 / 3), SCEN_MAX):
-        px = [q for q in SCEN_PX if q <= mx]; got = []
-        for q in px:
-            w, h = (max(4, round(q * asp)), q) if asp < 1 else (q, max(3, round(q / asp))); sh = sheet if q <= 14 else bikes
-            got.append((sh, sh.add(shrink(big, w, h, PAL1), w / 2, h)))
-        scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(81)])
+    scen = []                                            # [kind][height] -> frame of the best size
+    for nm, big, asp, ht, mx in SCEN:
+        big = big(); px = [q for q in SCEN_PX if q <= mx]
+        got = [bikes.add(shrink(big, max(2, round(q * asp)), q, PAL1), q * asp / 2, q) for q in px]
+        scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(121)])
+    f0 = len(bikes.frames); wt, ot, bt = [], [], []       # trackside.py
+    for o in side[:nw]: wt.append(0 if o is None else bikes.add(*o))
+    for o in side[nw:nw + no]: ot.append(bikes.add(*o))
+    for o in side[nw + no:]: bt.append(bikes.add(*o))
+    kt = [bikes.add(*k_) if k_ else 0 for k_ in krb]
+    wheel = [bikes.add(*T.wheel(r)) for r in (10, 14, 19, 25)]
     fr['HILL'] = [sheet.add(hill(s), 16, 16) for s in (1, 2)]
     fr['CLOUD'] = [sheet.add(cloud(0), 28, 24), sheet.add(cloud(1), 20, 4)]
     fr['CHECK'] = [sheet.add(checker(w), w / 2, max(2, w // 6)) for w in (32, 20, 12, 8)]
@@ -521,13 +501,26 @@ def main():
         for first, cnt, pcs in sh.frames:
             xs = [int(np.floor(q[0])) for q in pcs]; r_ = max(max(abs(a_), abs(a_ + q[2] * 8)) for a_, q in zip(xs, pcs))
             up = min(int(np.floor(q[1])) for q in pcs); dn = max(int(np.floor(q[1])) + q[3] * 8 for q in pcs)
-            fl.append('  { &pieces[%d], %d, %d, %d, %d, %d, %d },' % (len(piece), first, cnt, len(pcs), r_, up, dn))
+            fl.append('  { &pieces[%d], %d, %d, %d, %d, %d, %d },' % (len(piece), first >> (sh is bikes), cnt, len(pcs), r_, up, dn))
             for dx, dy, w, hh, t in pcs: piece.append('  { %d, 0x%04X, %d, %d, %d },' % (int(np.floor(dy)), ((w - 1) << 2 | (hh - 1)) << 8, t, int(np.floor(dx)), -int(np.floor(dx)) - w * 8))
     off = {}; bike_names = ('PLAYER', 'RIVAL', 'NEEDLE')
     for n, l in fr.items(): h.append('#define FR_%s %d' % (n, l[0] + (len(sheet.frames) if n in bike_names else 0)))
     base_ = {id(sheet): 0, id(bikes): len(sheet.frames)}
-    c += ['const u16 scen_frame[5][81] = {'] + ['  { ' + ', '.join(str(base_[id(sh)] + f_) for sh, f_ in row) + ' },' for row in scen] + ['};', '']
-    h += ['extern const u16 scen_frame[5][81];         /* tree, board A, board B, arrow, bale by size in pixels */', '#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles) */' % len(sheet.frames)]
+    nb = len(sheet.frames); tab = lambda n, dim, v: ['const %s%s = {' % (n, dim)] + ['  ' + ', '.join(map(str, v[i:i + 24])) + ',' for i in range(0, len(v), 24)] + ['};', '']
+    nr, ns = len(T.ROLLS), len(T.SLOTS); fx = lambda v: [x + nb if x else 0 for x in v]
+    c += tab('u16 scen_frame', '[%d]' % (len(SCEN) * 121), [x + nb for row in scen for x in row]) + tab('u16 scen_h', '[]', [round(q[3] * 256) for q in SCEN]) + tab('u8 scen_max', '[]', [q[4] for q in SCEN])
+    c += tab('u16 wall_frame', '[%d]' % len(wt), fx(wt)) + tab('u8 wall_pal', '[]', [q[4] for q in T.WALLS]) + tab('u16 wall_lat', '[]', [round(q[2] * 256) for q in T.WALLS])
+    c += tab('u8 wall_w', '[%d]' % (ns * 4), [min(255, round(T.width(i, k))) for i in range(ns) for k in range(4)])
+    lim = lambda z: [round(256 * (a_ * b_) ** .5) for a_, b_ in zip(z, z[1:])] + [65535]
+    c += tab('u16 wall_z', '[]', lim(T.Z0)) + tab('u16 over_z', '[]', lim(T.OVER_Z)) + tab('u16 bridge_z', '[]', lim(T.BRIDGE_Z))
+    c += tab('u16 over_frame', '[%d]' % len(ot), fx(ot)) + tab('u16 bridge_frame', '[%d]' % len(bt), fx(bt)) + tab('u16 kerb_frame', '[]', fx(kt)) + tab('u16 kerb_z', '[]', lim([q[0] for q in T.KERB if q[1] == 'w'])[:-1] + [0] + lim([q[0] for q in T.KERB if q[1] == 'rw']) + lim([q[0] for q in T.KERB if q[1] == 'rwrw']))
+    kw = lambda i, k: max(-999, round(T.kerb_w(i, k)))
+    c += tab('s16 kerb_lim', '[]', [(kw(i, k) + kw(i, k + 1)) // 2 if k < 4 else 9999 for i in range(len(T.KERB)) for k in range(5)]) + tab('u16 wheel_frame', '[]', fx(wheel))
+    h += ['#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */' % nb, '#define N_STREAM %d' % len(bikes.frames),
+          'extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */'] + ['#define SC_%s %d' % (q[0], i) for i, q in enumerate(SCEN)]
+    h += ['extern const u16 wall_frame[];            /* [kind][roll][slot][side view], 0 = nothing to see */', 'extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_w[];',
+          'extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];',
+          '#define N_WROLL %d' % nr, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(q[1] == 'w' for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSLOT %d' % ns, '#define N_WSIZE %d' % len(T.Z0), '#define WLONG %d                  /* sizes from here on also exist 16 m long: slot + 2 */' % 5, '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
     zz = [1346 * top / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
     c += ['const u16 rival_z[N_RIVAL_SIZE] = { ' + ', '.join('%d' % z_ for z_ in zz) + ', 65535 };', '']
     h += ['#define N_RIVAL_SIZE %d' % len(rv_px), 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']
@@ -552,9 +545,6 @@ def main():
         def blit(im, x, y, p_): v = pv[y:y + im.shape[0], x:x + im.shape[1]]; im = im[:v.shape[0], :v.shape[1]]; v[im > 0] = R3[p_][im][im > 0]
         x = 0
         for i in range(len(fr['PLAYER'])): blit(R[i][0][:, 24:152], x, 0, 2); x += 128
-        for j, r in enumerate(KERB_ROLL):
-            x = 0
-            for z in KERB_Z: im = kerb(z, r)[0]; blit(im[50:90], x - 110, 230 + j * 40, 2 + (j & 1)) if x else blit(im[50:90, 110:], 0, 230 + j * 40, 2); x += 130
         x = 0
         for t in (0, .19):
             for z in PATCH_Z: im = patch(0, z, t)[0]; blit(im, x, 360, 0); blit(im, x, 390, 1); x += im.shape[1]

@@ -7,22 +7,22 @@ spr_put:
     move.w  10(%a0),%d3
     move.w  %d0,%d4
     add.w   %d3,%d4
-    ble.s   9f
+    ble     9f
     move.w  %d0,%d4
     sub.w   %d3,%d4
     cmp.w   #320,%d4
-    bge.s   9f
+    bge     9f
     move.w  %d1,%d4
     add.w   12(%a0),%d4
     cmp.w   #208,%d4
-    bge.s   9f
+    bge     9f
     move.w  %d1,%d4
     add.w   14(%a0),%d4
     cmp.w   #16,%d4
-    ble.s   9f
+    ble     9f
     move.w  spr_count,%d3
     cmp.w   #80,%d3
-    bcc.s   9f
+    bcc     9f
     move.l  spr_ptr,%a1
     move.w  8(%a0),%d5
     subq.w  #1,%d5
@@ -40,7 +40,10 @@ spr_put:
     move.w  %d4,(%a1)+
     move.w  (%a0)+,%d4
     add.w   %d2,%d4
-    move.w  %d4,(%a1)+
+    cmpi.w  #152,-4(%a1)            /* all of it above the road: let the text through */
+    bgt.s   3f
+    and.w   #0x7FFF,%d4
+3:  move.w  %d4,(%a1)+
     move.w  (%a0)+,%d4
     addq.l  #2,%a0
     add.w   %d0,%d4
@@ -61,7 +64,10 @@ spr_put:
     move.w  %d4,(%a1)+
     move.w  (%a0)+,%d4
     add.w   %d2,%d4
-    move.w  %d4,(%a1)+
+    cmpi.w  #152,-4(%a1)
+    bgt.s   7f
+    and.w   #0x7FFF,%d4
+7:  move.w  %d4,(%a1)+
     addq.l  #2,%a0
     move.w  (%a0)+,%d4
     add.w   %d0,%d4
@@ -69,4 +75,4 @@ spr_put:
     moveq   #1,%d4
 6:  move.w  %d4,(%a1)+
     dbra    %d5,5b
-    bra.s   8b
+    bra     8b

@@ -1,4 +1,5 @@
 #include <genesis.h>
+#include "build_no.h"
 
 __attribute__((externally_visible))
 const ROMHeader rom_header = {
@@ -6,11 +7,11 @@ const ROMHeader rom_header = {
     "(C)HOMEBREW 2026",
     "SUPER HANG-OFF                                  ",
     "SUPER HANG-OFF                                  ",
-    "GM 00000000-00",
+    "GM 00000" BUILD_NO "-00",
     0x000,
     "J               ",
     0x00000000,
-    0x000FFFFF,
+    0x003FFFFF,
     0xE0FF0000,
     0xE0FFFFFF,
     "  ",

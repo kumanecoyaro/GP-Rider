@@ -11,13 +11,19 @@ import title_pic
 from font57 import G as GLYPH
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); RES = ROOT + '/res/'
+# drawings taken from a recording (import_bike.py) go into a tree of their own that git ignores; without them: ours
+LOCAL = pickle.load(open(ROOT + '/local_art/bike.pkl', 'rb')) if '--local' in sys.argv else None
+GEN = ROOT + '/local_art/gen' if LOCAL else ROOT
+if LOCAL:
+    sys.argv.remove('--local'); RES = GEN + '/res/'; B.PAL_PLAYER, B.PAL_RIVAL = LOCAL['pal_p'], LOCAL['pal_r']
+    for d_ in ('res', 'inc', 'src'): os.makedirs(GEN + '/' + d_, exist_ok=True)
 rng = np.random.default_rng(1990)
 
 # camera constants, shared with src/road.c -------------------------------
 F, CAMH, HALFW = 256.0, 2.3, 6.0
 
-PAL0 = ['000', '000', '666', '888', '666', '444', 'EEE', 'AAA', '0EE', '08E', '00E', 'EC0', 'E60', '222', '888', '444']
-PAL1 = ['000', '000', 'EA4', '282', '2A4', '262', 'EEE', 'ECA', '246', 'ACE', '68A', 'E40', '040', '00E', '4C4', '062']
+PAL0 = ['000', '000', '666', '888', '666', '444', 'EEE', 'AAA', '0EE', '08E', '00E', 'EC0', 'E60', '222', 'A88', '444']
+PAL1 = ['000', '000', 'EA2', '262', '282', '242', 'EEE', 'ECA', '024', 'ACE', '68A', 'E40', '020', '04E', '484', 'EC8']
 PALS = [PAL0, PAL1, B.PAL_PLAYER, B.PAL_RIVAL]
 
 
@@ -77,7 +83,7 @@ KERB_ROLL = [-18, 0, 18]
 
 def kerb(z, roll):
     """right hand kerb block; anchor = inner near corner on the ground"""
-    r = np.radians(roll); a, b, L, h = HALFW, HALFW + .95, min(2.1, z * .22), .17
+    r = np.radians(roll); a, b, L, h = HALFW, HALFW + .88, min(2.0, z * .21), .17
     if z > 20: L = 3.0
     q = lambda x, y, zz: P(x, y, zz, r)
     top = [q(a, h, z), q(b, h, z), q(b, h, z + L), q(a, h, z + L)]
@@ -114,20 +120,24 @@ def patch(kind, z, tilt):
     return o, w / 2, H / 2
 
 
+def soft(n, s, seed):
+    """smooth noise, mean 0, deviation 1"""
+    a = np.random.default_rng(seed).random((n, n)); a = np.pad(a, 8, mode='wrap')
+    a = np.array(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(s))).astype(float)[8:-8, 8:-8]; return (a - a.mean()) / a.std()
+
+
 def tree(h):
-    w = int(h * .8); o = np.zeros((h, w), np.uint8); r = np.random.default_rng(7)
-    S = 64; n = r.random((S, S))
-    n = np.array(Image.fromarray((n * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.3))).astype(float)
-    n = (n - n.mean()) / n.std()
+    """a dense dark conifer-like crown lit from the upper left, thick trunk, black shadow on the grass"""
+    w = int(h * .8); o = np.zeros((h, w), np.uint8); big, fine = soft(96, 5, 7), soft(96, 1.3, 8)
     for y in range(h):
         for x in range(w):
-            u, v = (x + .5) / w * 2 - 1, (y + .5) / h
-            blob = min(((u + .38) / .62) ** 2 + ((v - .5) / .3) ** 2, ((u - .38) / .62) ** 2 + ((v - .46) / .3) ** 2, (u / .7) ** 2 + ((v - .3) / .3) ** 2)
-            k = n[int(v * 63), int((u + 1) / 2 * 63)]
-            if blob < 1 + .1 * k:
-                l = -u * .5 - (v - .4) * 1.6 + k * .5
-                o[y, x] = 14 if l > .75 else 4 if l > .1 else 5 if l > -.55 else 12
-            elif abs(u) < .11 and v > .6: o[y, x] = 8 if u < 0 else 1
+            u, v = (x + .5) / w * 2 - 1, (y + .5) / h; i, j = int(v * 95), int((u + 1) / 2 * 95)
+            half = .82 * min(1, (v / .34) ** .62) * (1 - max(0, v - .66) * 1.5) + .12 * big[i, j] + .05 * fine[i, j]
+            if v < .82 + .03 * big[i, j] and abs(u) < half:
+                l = -u * .55 - (v - .35) * 1.1 + big[i, j] * .55 + fine[i, j] * .45
+                o[y, x] = 4 if l > 1.15 else 3 if l > .45 else 5 if l > -.25 else 12
+            elif v > .78 and abs(u) < .09 + .10 * max(0, v - .93) * 14: o[y, x] = 8 if u < .02 else 1
+            elif v > .965 and abs(u - .1) < .85: o[y, x] = 1
     return o, w / 2, h
 
 
@@ -172,11 +182,14 @@ def board(kind):
 
 
 def arrow():
-    im = Image.new('L', (64, 64), 0); d = ImageDraw.Draw(im)
-    d.rectangle([10, 40, 14, 63], fill=1); d.rectangle([49, 40, 53, 63], fill=1)
-    d.rectangle([0, 4, 63, 47], fill=1); d.rectangle([2, 6, 61, 45], fill=6)
-    for x in (6, 24, 42): d.polygon([(x, 10), (x + 8, 10), (x + 17, 25), (x + 8, 41), (x, 41), (x + 9, 25)], fill=13)
-    return np.array(im)
+    """one bent arrow on a white board (points right)"""
+    ss = 4; im = Image.new('L', (64 * ss, 64 * ss), 0); d = ImageDraw.Draw(im); q = lambda *a: [(x * ss, y * ss) for x, y in a]
+    for x in (8, 50): d.rectangle([x * ss, 46 * ss, (x + 5) * ss, 63 * ss], fill=8)
+    d.rectangle([0, 0, 63 * ss, 50 * ss], fill=1); d.rectangle([0, 0, 60 * ss, 48 * ss], fill=6)
+    d.pieslice([9 * ss, 11 * ss, 75 * ss, 77 * ss], 180, 270, fill=13); d.pieslice([23 * ss, 25 * ss, 61 * ss, 63 * ss], 180, 270, fill=6)
+    d.rectangle([42 * ss, 8 * ss, 60 * ss, 48 * ss], fill=6); d.rectangle([9 * ss, 43 * ss, 42 * ss, 48 * ss], fill=6)
+    d.polygon(q((40, 5), (57, 18), (40, 31)), fill=13)
+    return np.array(im)[ss // 2::ss, ss // 2::ss]
 
 
 def bale():
@@ -188,24 +201,29 @@ def bale():
 
 
 def hill(seed):
-    r = np.random.default_rng(seed); w, h = 32, 24; o = np.zeros((h, w), np.uint8)
-    ph = r.random(4) * 6
+    """a stretch of wood on the horizon, joins up with its neighbours: 1 low, 2 with taller trees"""
+    w, h = 32, 32; o = np.zeros((h, w), np.uint8); a, b = soft(32, 1.6, 20 + seed), soft(32, .9, 30 + seed)
     for x in range(w):
-        t = np.sin((x + .5) / w * np.pi)
-        top = 13 - 10 * t ** .7 - 1.5 * np.sin(x * .9 + ph[0]) * t - 1.0 * np.sin(x * .5 + ph[1])
+        t = np.sin((x + .5) / w * np.pi); top = 15 - (2.5 if seed == 1 else 9) * t ** .8 - 1.6 * a[3, x] * min(1, t * 3) - .8 * (x & 1)
         for y in range(max(0, int(top)), h):
-            l = (y - top); k = r.random()
-            o[y, x] = 3 if y >= 17 else (4 if l < 3 and k < .7 else 5 if k < .45 else 3)
+            l = 1.2 - (y - top) * .16 + a[y, x] * .55 + b[y, x] * .4
+            o[y, x] = (4 if l > 1.4 else 3 if l > .5 else 5 if l > -.5 else 12) if y < 21 else (4 if b[y, x] > .8 else 5 if b[y, x] < -.8 else 3)
     return o
 
 
-def cloud():
-    w, h = 64, 24; o = np.zeros((h, w), np.uint8)
-    B_ = [(16, 16, 12, 6), (28, 11, 11, 9), (41, 13, 11, 8), (51, 17, 10, 5), (32, 18, 26, 4)]
+def cloud(kind=0):
+    """0: a towering cumulus, 1: a flat streak"""
+    w, h = ((56, 24), (40, 8))[kind]; o = np.zeros((h, w), np.uint8); a, b = soft(96, 3, 51 + kind), soft(96, 1.2, 61)
+    lumps = [(9, 18, 8, 5), (18, 12, 9, 8), (28, 8, 9, 8), (37, 13, 9, 8), (46, 17, 9, 6), (28, 19, 27, 5)] if kind == 0 else [(10, 5, 9, 3), (20, 3.5, 8, 3.4), (29, 5, 10, 2.6)]
     for y in range(h):
         for x in range(w):
-            k = max(1 - ((x - a) / c) ** 2 - ((y - b) / d) ** 2 for a, b, c, d in B_)
-            if k > 0: o[y, x] = 7 if y > 15 + 2 * np.sin(x * .5) or (k < .12 and y > 11) else 6
+            k, sh = -9, 0
+            for cx, cy, rx, ry in lumps:
+                e = 1 - ((x - cx) / rx) ** 2 - ((y - cy) / ry) ** 2
+                if e > k: k = e; sh = (x - cx) / rx * .5 + (y - cy) / ry * .9
+            if k + .18 * a[y, x] + .10 * b[y, x] < .04: continue
+            l = sh + .35 * a[y, x] + .2 * b[y, x] + (.4 if y > h - 5 and kind == 0 else 0)
+            o[y, x] = 6 if l < .30 else 7 if l < .75 + (((x + y) & 1) * .25) else 15
     return o
 
 
@@ -351,9 +369,12 @@ def road_plane():
 def back_plane():
     """1024x224: left half sky, right half ground (the After Burner II trick)"""
     o = np.full((224, 1024), 2, np.uint8); var = []
+    for y in range(224):                                                     # paler towards the horizon
+        k = np.clip((y - 48) / 60, 0, .999) * 4; f = k - int(k); a_, b_ = ((2, 2), (2, 15), (15, 15), (15, 7))[int(k)]
+        o[y, :512] = np.tile(np.where(np.array([[0, 2], [3, 1]])[y % 2] / 4 + .125 < f, b_, a_), 256)
     for v in range(4):
         n = np.full((8, 8), 3, np.uint8); r = np.random.default_rng(80 + v)
-        for c in (4,) * 4 + (5,) * 4: n[r.integers(8), r.integers(8)] = c
+        for c in (4,) * 6 + (5,) * 4: a_, b_ = r.integers(8), r.integers(8); n[a_, b_] = n[a_, (b_ + 1) % 8] = c
         var.append(n)
     p = np.random.default_rng(6).integers(0, 4, (28, 64))
     for y in range(28):
@@ -395,9 +416,9 @@ def main():
         jk = p.starmap_async(kerb, [(z, r) for r in KERB_ROLL for z in KERB_Z]); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
         # player: 9 lean steps streamed by DMA
         # lean, body offset, yaw.  The further it leans, the more it shows its side.  The camera rolls the other way on top of it
-        pl = [(0, 0, 0), (8, .12, 9), (16, .27, 18), (24, .45, 28), (31, .62, 38), (37, .78, 48), (42, .90, 57), (45, 1, 65)]
-        rv_px = [42, 33, 25, 19, 14, 10, 7, 5]; rv_l = [(0, 0, 0), (24, .45, 28), (44, .95, 60)]; teams = ('RR', 'RY', 'RG')
-        jobs = [(200, 128, 50, np.radians(a), h, 3, 14, True, np.radians(y), 126) for a, h, y in pl]
+        pl = [(0, 0, 0), (7, .13, 0), (15, .29, 0), (24, .46, 0), (33, .62, 0), (42, .78, -1), (49, .91, -3), (54, 1, -9)]
+        rv_px = [42, 33, 25, 19, 14, 10, 7, 5]; rv_l = [(0, 0, 0), (24, .46, 0), (48, .90, -3)]; teams = ('RR', 'RY', 'RG')
+        jobs = [(176, 136, 62, np.radians(a), h, 3, 14, True, np.radians(y), 122) for a, h, y in pl]
         for s in rv_px:
             for a, h, y in rv_l:
                 w = int(s * 3.4) + 8; jobs.append((w, int(s * 2.5) + 8, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .13)), True, np.radians(y), w * .62, teams))
@@ -408,8 +429,15 @@ def main():
         else: B.tool(); R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
         ttl = title(); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet()
-    fr['PLAYER'] = [bikes.add(R[i][0], 126 - round(42 * np.sin(np.radians(pl[i][2]))), 114) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
+    fr['PLAYER'] = [bikes.add(R[i][0], 122 - round(46 * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
     fr['RIVAL'] = [bikes.add(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
+    if LOCAL:
+        bikes = Sheet(); O, A = LOCAL['player'], LOCAL['anchor']; R = [[o] for o in O]
+        fr['PLAYER'] = [bikes.add(o, *a) for o, a in zip(O, A)]; fr['RIVAL'] = []
+        for t in range(3):
+            for s in rv_px:
+                for o, a in zip(LOCAL['rivals'][t], (A[0], A[1], A[3])):
+                    k = s / 70.; h, w = o.shape; q = shrink(o, round(w * k), round(h * k), LOCAL['pal_r']); fr['RIVAL'].append(bikes.add(q, a[0] * k, a[1] * k))
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
     fr['KERB'] = [sheet.add(*k_) for k_ in krb]
@@ -423,7 +451,7 @@ def main():
             got.append((sh, sh.add(shrink(big, w, h, PAL1), w / 2, h)))
         scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(81)])
     fr['HILL'] = [sheet.add(hill(s), 16, 16) for s in (1, 2)]
-    fr['CLOUD'] = [sheet.add(cloud(), 32, 12)]
+    fr['CLOUD'] = [sheet.add(cloud(0), 28, 24), sheet.add(cloud(1), 20, 4)]
     fr['CHECK'] = [sheet.add(checker(w), w / 2, max(2, w // 6)) for w in (32, 20, 12, 8)]
     fr['SMOKE'] = [sheet.add(smoke(n), [5, 8, 12][n], [5, 8, 12][n]) for n in range(3)]
     fr['TACH'] = [sheet.add(tach(), 0, 0)]
@@ -488,10 +516,11 @@ def main():
     c += ['const u16 title_pal[64] = { ' + ', '.join('0x%03X' % v for v in tp_) + ' };']
     for n, v in marks.items(): h.append('#define TI_%s %d' % (n, v))
     h += ['#define CH16 "%s"' % CH16, '#define CH8 "%s"' % CH8.replace('"', '\\"'), '#define CH8Y "%s"' % CH8Y.replace('"', '\\"'), '#define CH16L "%s"' % CH16L, '#define CH16K "%s"' % CH16K, '#define CH16W "%s"' % CH16W, '#define CH8K "%s"' % CH8K, '#define CH8H "%s"' % CH8H]
+    h += ['#define N_POSE %d                          /* drawings of the player from upright to full lean */' % len(fr['PLAYER'])]
     h += ['#define N_PLANE_TILES %d' % len(pool), '#define N_FONT_TILES %d' % len(font), '#define N_SHEET_TILES %d' % len(sheet.tiles), '#define N_TITLE_TILES %d' % len(tp),
           '#define PLAYER_TILES %d' % max(bikes.frames[i][1] for i in fr['PLAYER']), '#define RIVAL_TILES %d' % max(bikes.frames[i][1] for i in fr['RIVAL']),
           '#define NEEDLE_TILES %d' % max(bikes.frames[i][1] for i in fr['NEEDLE']), '#endif', '']
-    open(ROOT + '/inc/gfx_data.h', 'w').write('\n'.join(h)); open(ROOT + '/src/gfx_data.c', 'w').write('\n'.join(c) + '\n')
+    open(GEN + '/inc/gfx_data.h', 'w').write('\n'.join(h)); open(GEN + '/src/gfx_data.c', 'w').write('\n'.join(c) + '\n')
     print('plane', nplane, 'font', len(font), 'sheet', len(sheet.tiles), 'title', len(tp), 'bikes', len(bikes.tiles))
     print({n: sum((sheet if n not in bike_names else bikes).frames[i][1] for i in l) for n, l in fr.items()}); print([x for x in h if '_TILES' in x])
     fixed = len(pool) + len(font) + len(sheet.tiles); print('resident', fixed)
@@ -500,9 +529,7 @@ def main():
         pv = np.zeros((640, 1024, 3), np.uint8) + 70; R3 = [B.rgb(p_) for p_ in PALS]
         def blit(im, x, y, p_): v = pv[y:y + im.shape[0], x:x + im.shape[1]]; im = im[:v.shape[0], :v.shape[1]]; v[im > 0] = R3[p_][im][im > 0]
         x = 0
-        for i in range(8): blit(R[i][0][:, 40:168], x, 0, 2); x += 128
-        x = 0
-        for i in range(24): blit(R[len(pl) + i][i % 3 if i > 2 else 0], x, 110, 3); x += R[len(pl) + i][0].shape[1]
+        for i in range(len(fr['PLAYER'])): blit(R[i][0][:, 24:152], x, 0, 2); x += 128
         for j, r in enumerate(KERB_ROLL):
             x = 0
             for z in KERB_Z: im = kerb(z, r)[0]; blit(im[50:90], x - 110, 230 + j * 40, 2 + (j & 1)) if x else blit(im[50:90, 110:], 0, 230 + j * 40, 2); x += 130

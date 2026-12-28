@@ -171,7 +171,7 @@ static __attribute__((noinline)) void move_player(void)
         if ((pad & BUTTON_A) && state == ST_RACE) acc = -78;
         if (offroad && k > 85) acc = -90;
         if (lean > 40 || lean < -40) acc -= 6;                  /* scrubbing speed in the corner */
-        acc -= trk_slope[(u16) (ppos >> 11)] >> 7;              /* uphill drags, downhill pulls */
+        acc -= (trk_slope[(u16) (ppos >> 11)] * 2 / 3) >> 7;              /* uphill drags, downhill pulls */
         s16 v = speed + acc; if (v < 0) v = 0; if (v > 292 * 16) v = 292 * 16; speed = v;
     }
     else if (state == ST_CRASH || state == ST_OVER) speed = speed > 60 ? speed - 60 : 0;
@@ -525,10 +525,14 @@ static __attribute__((noinline)) void draw_far(void)
         if (x > 340 || (x > vx - 26 && x < vx + 26)) continue;
         spr_add(FR_HILL + (i & 1), T_SHEET, x, y0 - (s16) (mul16(x - x0, t) >> 8) + dip, A_PAL(1));
     }
-    for (i = 0; i < 2; i++)
-    {
-        s16 x = ((i * 250 + (yaw >> 1)) & 511) - 80, u = x - 160;
-        spr_add(FR_CLOUD, T_SHEET, x, y0 - 30 - i * 7 - (s16) (mul16(u, t) >> 8), A_PAL(1));
+    {   /* banks of cumulus put together from one drawing and its mirror image, streaks higher up */
+        static const struct { s16 x, y, f; } sky[] = { { 0, 6, 0 }, { 30, 2, 2 }, { 62, 8, 0 }, { 250, 26, 1 }, { 300, 5, 2 }, { 334, 9, 0 }, { 410, 32, 1 }, { 455, 24, 3 } };
+        for (i = 0; i < 8; i++)
+        {
+            s16 x = ((sky[i].x + (yaw >> 1)) & 511) - 80;
+            if (x > 350) continue;
+            spr_add(FR_CLOUD + (sky[i].f & 1), T_SHEET, x, y0 - sky[i].y - (s16) (mul16(x - 160, t) >> 8), A_PAL(1) | (sky[i].f & 2 ? A_FLIP : 0));
+        }
     }
 }
 
@@ -557,12 +561,12 @@ static __attribute__((noinline)) void draw_hud_sprites(void)
     spr_add(FR_MAP, T_SHEET, 250, 60, 0);
 }
 
-#define N_POSE 8
+#define POSE_STEP (63 / (N_POSE - 1))
 static u16 pose;
 static void pick_pose(void)                      /* before anything else is streamed: this one cannot wait */
 {   /* with some play, so that it does not flicker between two drawings */
     s16 al = lean < 0 ? -lean : lean;
-    if (al > pose * 9 + 6 || al + 6 < pose * 9) pose = (al + 4) / 9;
+    if (al > pose * POSE_STEP + POSE_STEP / 2 + 2 || al + POSE_STEP / 2 + 2 < pose * POSE_STEP) pose = (al + POSE_STEP / 2) / POSE_STEP;
     if (al >= 62 || pose > N_POSE - 1) pose = N_POSE - 1; else if (al < 4) pose = 0;
     if (state == ST_CRASH) pose = st_timer < 44 ? N_POSE - 1 - ((st_timer >> 2) & 1) : 0;
     if (pose + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + pose, T_PLAYER); pframe_vram = pose + FR_PLAYER; }

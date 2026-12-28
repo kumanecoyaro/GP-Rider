@@ -5,7 +5,7 @@
 #define GRID 31                                         /* 8 m steps -> 248 m */
 #define NS   13
 
-__attribute__((externally_visible, used)) s16 r_sin; s16 horizon_y;
+__attribute__((externally_visible, used)) s16 r_sin; s16 horizon_y; static s16 road_hy;      /* top of the ground as drawn, and the horizon the road is projected with */
 u16 cam_seg;
 __attribute__((externally_visible, used)) s16 gx[GRID + 1], gy[GRID + 1];       /* 1/32 m */
 static s16 cam_x; __attribute__((externally_visible, used)) s16 pivot_x;
@@ -54,7 +54,16 @@ __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
     s16 g = 0, *oy = gy + 1;
     for (k = GRID; k; k--) { g += (s16) avg; *oy++ -= g >> 7; }
     horizon_y = HORIZON + bump - (s16) (avg >> 7);                  /* climbs rise up in front, descents drop away */
-    at_hy = horizon_y << 3; at_camx = camx;
+    road_hy = horizon_y; at_hy = horizon_y << 3; at_camx = camx;
+    {   /* where the road climbs above the horizon there is a hill under it: the ground comes up that far */
+        s16 top = 0, i;
+        for (i = 5; i < NS; i++)
+        {
+            s16 h = CAM_H - (gy[samp[i].k + 1] << 3);
+            if (h < 0) { h = sh13(mul16(h, samp[i].sc)); if (h < top) top = h; }
+        }
+        if (top) horizon_y += (top >> 3) - 1;
+    }
 }
 
 /* Camera roll: x += y tan, y -= x tan.  That is a true rotation enlarged by 1 / cos, so it holds at any
@@ -127,7 +136,7 @@ static s16 inner_edge(s16 *ix, s16 *iy, s16 *in, s16 *ox, s16 *oy, s16 *out, s16
 __attribute__((noinline)) void road_raster(void)
 {
     s16 ax[NS], ay[NS], bx[NS], by[NS]; u16 i; s16 y;
-    s16 hy = horizon_y << 3;
+    s16 hy = road_hy << 3;
 
     for (i = 0; i < NS; i++)
     {
@@ -168,7 +177,7 @@ __attribute__((noinline)) void road_raster(void)
     {   /* Leaning: the width changes by more than 4 px a line, but the row can only be chosen on even lines (odd ones get
          * the next row).  So hang the picture on the outer edge, which is the long one, with the row really shown.
          * Where the inner edge is out of sight the width is free: take the row whose shade suits the distance. */
-        s16 nat = (y - horizon_y) * 5, w, q, t, k = r_sin > 0 ? 336 : 16;
+        s16 nat = (y - road_hy) * 5, w, q, t, k = r_sin > 0 ? 336 : 16;
         if (y & 1) { s16 c = r_sin > 0 ? *l : *r; l++; r++; *hs++ = c - 512; *vs++ = -y; y++; n--; nat += 5; }
         n = (n + 1) >> 1;                                       /* pairs of lines; the last is an even one */
         /* first line: row = min(w, max(needed, nat)) / 4; q = width needed to reach the side of the screen */

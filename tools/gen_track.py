@@ -4,6 +4,7 @@ Coordinates: github.com/bacinger/f1-circuits (MIT), tools/suzuka.json"""
 import json, os
 import numpy as np
 D = os.path.dirname(os.path.abspath(__file__)) + '/'
+LOOK = 1.5                                            # hills are drawn this much steeper than they are, or a 7.8 % climb hardly shows
 SEG = 8.0                                             # metres per segment
 LENGTH = 5807.0
 g = np.array(json.load(open(D + 'suzuka.json')))
@@ -36,7 +37,7 @@ best = max(range(40, 140, 2), key=lambda a_: fit(a_)[0]); print('map rotation', 
 m = fit(best)[1]; m += np.array([3, 2])
 json.dump(dict(map=m.round(2).tolist()), open(D + 'track.json', 'w'))
 # units: curvature -> lateral 1/32 m per (8 m)^2 step, 8.8 fixed ; slope -> 1/32 m per 8 m step, 8.8 fixed
-cv = np.round(curv * SEG * SEG * 32 * 16).astype(int); sl = np.round(slope * SEG * 32 * 16).astype(int); print('curv', abs(cv).max(), 'slope', abs(sl).max())
+cv = np.round(curv * SEG * SEG * 32 * 16).astype(int); sl = np.round(slope * SEG * 32 * 16 * LOOK).astype(int); print('curv', abs(cv).max(), 'slope', abs(sl).max())
 # scenery: 0 none, 1 tree 2 boardA 3 boardB 4 arrow(points right) 5 arrow(left) 6 bale
 rng = np.random.default_rng(8); L = np.zeros(N, int); Rr = np.zeros(N, int)
 for i in range(N):

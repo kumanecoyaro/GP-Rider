@@ -6,7 +6,7 @@ BAYER = np.array([[0, 2], [3, 1]]) / 4.0 + 0.125
 BLK, TYR, GRY, LGT, WHT = range(1, 6)            # the same in both palettes
 
 # part of the model -> ramp of palette indices from shadow to highlight, one table per livery
-BASE = dict(TYRE=[BLK, BLK, TYR, TYR, TYR, GRY], RIM=[TYR, GRY, GRY, LGT], ALU=[TYR, GRY, LGT, WHT], DARK=[BLK, BLK, TYR, TYR], PIPE=[TYR, GRY, LGT, WHT], BOOT=[GRY, LGT, WHT, WHT, WHT])
+BASE = dict(TYRE=[BLK, BLK, TYR, TYR, TYR, GRY, GRY], RIM=[TYR, GRY, GRY, LGT], ALU=[TYR, GRY, LGT, WHT], DARK=[BLK, BLK, TYR, TYR], PIPE=[TYR, GRY, LGT, WHT], BOOT=[GRY, LGT, WHT, WHT, WHT])
 W_ = [GRY, LGT, WHT, WHT, WHT]
 # palette 2: blue machine; leathers navy / white with a gold and a red band (late 80s Rothmans colours, no lettering)
 NVD, NVY, BL1, BL2, SKY, GO1, GO2, RHI, RED, RDK = range(6, 16)
@@ -38,19 +38,19 @@ def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, 
     cnt = np.stack([(matg == i).reshape(h, ss, w, ss).sum((1, 3)) for i in range(len(MATS))]); cnt[0] = 0
     best = cnt.argmax(0); lb = np.where(matg == np.repeat(np.repeat(best, ss, 0), ss, 1), lum, 0).reshape(h, ss, w, ss).sum((1, 3)) / np.maximum(cnt.max(0), 1)
     yy, xx = np.mgrid[0:h, 0:w]; dep = dep.reshape(h, ss, w, ss).min((1, 3)); res = []
+    grain = np.random.default_rng(3).random((h, w)) - .5; leather = np.isin(best, [MATS.index(q) for q in ('WHITE', 'BAND1', 'BAND2', 'NAVY', 'BOOT')])
     for name in liv:
         out = np.zeros((h, w), np.uint8)
         for i, m in enumerate(MATS):
             if not i: continue
-            r = LIV[name][m]; sel = (best == i) & (cov >= .45); lv = lb * len(r) + (BAYER[yy % 2, xx % 2] - .5) * .6
+            r = LIV[name][m]; sel = (best == i) & (cov >= .45); lv = lb * len(r) + (BAYER[yy % 2, xx % 2] - .5) * .5 + np.where(leather, grain * .9, 0)
             out[sel] = np.array(r)[np.clip(lv.astype(int), 0, len(r) - 1)][sel]
         if scale > 24:                                                          # dark crease where the depth jumps
             inside = out > 0; crease = np.zeros_like(inside)
-            for ax, sh in ((0, 1), (0, -1), (1, 1), (1, -1)): crease |= inside & np.roll(inside, sh, ax) & (dep - np.roll(dep, sh, ax) > 110)
+            for ax, sh in ((0, 1), (0, -1), (1, 1), (1, -1)): crease |= inside & np.roll(inside, sh, ax) & (dep - np.roll(dep, sh, ax) > 160)
             out[crease] = BLK
         if shadow:
-            s = np.sin(lean); L = .30 + .55 * abs(np.sin(yaw)); x0 = cx - scale * L * np.sin(yaw) * .75
-            gy = h - foot + max(1, scale * .015) - (cx - xx) * .16 * np.sin(yaw); rx = scale * (L + .10 * abs(s)); ry = max(1.0, scale * .055)
+            s = abs(np.sin(lean)); x0 = cx - scale * (.04 + .95 * s ** 2); rx = scale * (.32 + .42 * s ** 2); ry = scale * .125; gy = h - foot - scale * .03
             out[(((xx - x0) / rx) ** 2 + ((yy - gy) / ry) ** 2 <= 1) & (out == 0)] = BLK
         res.append(out)
     return res

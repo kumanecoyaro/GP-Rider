@@ -6,3 +6,5 @@ res/songs.*
 local_music/
 *.bin
 !res/*.bin
+local_art/
+local_build/

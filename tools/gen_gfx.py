@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""Generates every graphic of the game -> res/*.bin, inc/gfx_data.h, src/gfx_data.c"""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")   # Pool does the threading
+import sys, json, hashlib, pickle, tempfile
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from multiprocessing import Pool
+import bike3d as B
+from font57 import G as GLYPH
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); RES = ROOT + '/res/'
+rng = np.random.default_rng(1990)
+
+# camera constants, shared with src/road.c -------------------------------
+F, CAMH, HALFW = 256.0, 2.3, 6.0
+
+PAL0 = ['000', '000', '666', '888', '666', '444', 'EEE', 'AAA', '0EE', '08E', '00E', 'EC0', 'E60', '222', '888', '444']
+PAL1 = ['000', '000', 'EA4', '282', '2A4', '262', 'EEE', 'ECA', '246', 'ACE', '68A', 'E40', '040', '00E', '4C4', '062']
+PALS = [PAL0, PAL1, B.PAL_PLAYER, B.PAL_RIVAL]
+
+
+def pack(img):
+    """(h,w) indices, multiples of 8 -> tiles, row-major list of 32 byte strings"""
+    h, w = img.shape
+    t = img.reshape(h // 8, 8, w // 8, 8).transpose(0, 2, 1, 3)
+    return (t[..., 0::2] << 4 | t[..., 1::2]).astype(np.uint8)          # ty,tx,8,4
+
+
+# ------------------------------------------------------------ sprite frames
+class Sheet:
+    def __init__(s): s.tiles = []; s.frames = []
+
+    def add(s, img, ax, ay):
+        """img indices; (ax,ay) = anchor pixel.  returns frame number"""
+        ys, xs = np.nonzero(img)
+        x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
+        W, H = -(-(x1 - x0) // 8) * 8, -(-(y1 - y0) // 8) * 8
+        c = np.zeros((H, W), np.uint8); c[:y1 - y0, :x1 - x0] = img[y0:y1, x0:x1]
+        pcs = []; first = len(s.tiles)
+        for py in range(0, H, 32):
+            for px in range(0, W, 32):
+                q = c[py:py + 32, px:px + 32]
+                if not q.any(): continue
+                yy, xx = np.nonzero(q)
+                a, b = yy.min() // 8 * 8, xx.min() // 8 * 8
+                e, f = (yy.max() // 8 + 1) * 8, (xx.max() // 8 + 1) * 8
+                q = q[a:e, b:f]; t = pack(q)
+                pcs.append((px + b + x0 - ax, py + a + y0 - ay, q.shape[1] // 8, q.shape[0] // 8, len(s.tiles) - first))
+                for tx in range(t.shape[1]):
+                    for ty in range(t.shape[0]): s.tiles.append(t[ty, tx].tobytes())
+        s.frames.append((first, len(s.tiles) - first, pcs)); return len(s.frames) - 1
+
+
+def poly(w, h, layers, ss=4):
+    """layers: [(points, index)] anti-alias free majority downsample"""
+    im = Image.new('L', (w * ss, h * ss)); d = ImageDraw.Draw(im)
+    for pts, c in layers: d.polygon([(x * ss, y * ss) for x, y in pts], fill=c)
+    a = np.array(im).reshape(h, ss, w, ss).transpose(0, 2, 1, 3).reshape(h, w, -1)
+    o = np.zeros((h, w), np.uint8); best = np.zeros((h, w), int)
+    for c in np.unique(a):
+        n = (a == c).sum(-1); m = n > best; o[m] = c; best[m] = n[m]
+    return o
+
+
+def P(x, y, z, roll):
+    """world (m) -> screen relative to horizon centre"""
+    X, Y = x * F / z, (CAMH - y) * F / z
+    c, s = np.cos(roll), np.sin(roll)
+    return X * c + Y * s, Y * c - X * s
+
+
+KERB_Z = [6.6, 9, 12.5, 17.5, 25, 36, 54]
+KERB_ROLL = [-12, 0, 12]
+
+
+def kerb(z, roll):
+    """right hand kerb block; anchor = inner near corner on the ground"""
+    r = np.radians(roll); a, b, L, h = HALFW, HALFW + .95, min(2.1, z * .22), .17
+    if z > 20: L = 3.0
+    q = lambda x, y, zz: P(x, y, zz, r)
+    top = [q(a, h, z), q(b, h, z), q(b, h, z + L), q(a, h, z + L)]
+    front = [q(a, 0, z), q(b, 0, z), q(b, h, z), q(a, h, z)]
+    side = [q(a, 0, z), q(a, h, z), q(a, h, z + L), q(a, 0, z + L)]
+    ox, oy = q(a, 0, z)
+    sh = lambda pts: [(x - ox + 100, y - oy + 60) for x, y in pts]
+    im = poly(220, 120, [(sh(side), 15), (sh(front), 15), (sh(top), 14)])
+    if not im.any(): im[59, 100:102] = 14
+    return im, 100, 60
+
+
+PATCH_Z = [6, 8.5, 12, 17, 25, 38]
+
+
+def patch(kind, z, tilt):
+    """a piece of the road surface itself: only its grain, in the very colours of the road picture, on a transparent
+    ground and thinning out towards the rim.  No outline and no fill, so it cannot be told from the road (and
+    never looks like an obstacle); all one sees is the surface streaming by, like After Burner II's ground.
+    kind 0 / 1 asphalt, 2 grass.  One hardware sprite each (32 px at most)."""
+    w = max(8, min(32, round(3.4 * F / z))); h = CAMH * F * (1 / z - 1 / (z + min(3.2, z * .5)))
+    top = 24 if tilt else 16; h = max(2, min(round(h), top - int(np.ceil(w * tilt))))
+    H = h + int(np.ceil(w * tilt)); o = np.zeros((H, w), np.uint8); r = np.random.default_rng(int(z * 10) + kind * 7)
+    hi, lo = (4, 5) if kind == 2 else (14, 15)
+    gw, gh = (2 if z < 11 else 1), 1                                          # same grain size as the picture
+    n = max(2, round(w * h * .11 / (gw * gh)))                                 # and about the same density
+    for i in range(n):
+        while True:
+            u, v = r.uniform(-1, 1, 2)
+            if u * u + v * v < 1 and r.random() > (u * u + v * v) * .5: break
+        x = int((u + 1) / 2 * (w - gw + 1)); y = int((v + 1) / 2 * (h - gh + 1) + x * tilt)
+        o[y:y + gh, x:x + int(r.integers(max(1, gw - 1), gw + 2))] = lo if r.random() < .6 else hi
+    return o, w / 2, H / 2
+
+
+def tree(h):
+    w = int(h * .8); o = np.zeros((h, w), np.uint8); r = np.random.default_rng(7)
+    S = 64; n = r.random((S, S))
+    n = np.array(Image.fromarray((n * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.3))).astype(float)
+    n = (n - n.mean()) / n.std()
+    for y in range(h):
+        for x in range(w):
+            u, v = (x + .5) / w * 2 - 1, (y + .5) / h
+            blob = min(((u + .38) / .62) ** 2 + ((v - .5) / .3) ** 2, ((u - .38) / .62) ** 2 + ((v - .46) / .3) ** 2, (u / .7) ** 2 + ((v - .3) / .3) ** 2)
+            k = n[int(v * 63), int((u + 1) / 2 * 63)]
+            if blob < 1 + .1 * k:
+                l = -u * .5 - (v - .4) * 1.6 + k * .5
+                o[y, x] = 14 if l > .75 else 4 if l > .1 else 5 if l > -.55 else 12
+            elif abs(u) < .11 and v > .6: o[y, x] = 8 if u < 0 else 1
+    return o, w / 2, h
+
+
+def text_small(d, xy, s, c, k=1):
+    x, y = xy
+    for ch in s:
+        if ch in GLYPH:
+            for j, row in enumerate(GLYPH[ch].split()):
+                for i, b in enumerate(row):
+                    if b == '1': d.rectangle([x + i * k, y + j * k, x + i * k + k - 1, y + j * k + k - 1], fill=c)
+        x += 6 * k
+
+
+def scaled(big, w, h):
+    """majority-ish nearest resample of an index image"""
+    H, W = big.shape; ys = ((np.arange(h) + .5) * H / h).astype(int); xs = ((np.arange(w) + .5) * W / w).astype(int)
+    return big[ys][:, xs]
+
+
+def board(kind):
+    im = Image.new('L', (128, 64), 0); d = ImageDraw.Draw(im)
+    d.rectangle([10, 44, 15, 63], fill=1); d.rectangle([112, 44, 117, 63], fill=1)
+    if kind == 0:
+        d.rectangle([0, 6, 127, 47], fill=6); d.rectangle([3, 9, 124, 44], fill=11); text_small(d, (13, 17), 'RIDERS', 6, 3)
+    else:
+        d.rectangle([0, 6, 127, 47], fill=13); d.rectangle([3, 9, 124, 44], fill=6); text_small(d, (13, 17), 'SUZUKA', 13, 3)
+    return np.array(im)
+
+
+def arrow():
+    im = Image.new('L', (64, 64), 0); d = ImageDraw.Draw(im)
+    d.rectangle([10, 40, 14, 63], fill=1); d.rectangle([49, 40, 53, 63], fill=1)
+    d.rectangle([0, 4, 63, 47], fill=1); d.rectangle([2, 6, 61, 45], fill=6)
+    for x in (6, 24, 42): d.polygon([(x, 10), (x + 8, 10), (x + 17, 25), (x + 8, 41), (x, 41), (x + 9, 25)], fill=13)
+    return np.array(im)
+
+
+def bale():
+    im = Image.new('L', (64, 48), 0); d = ImageDraw.Draw(im)
+    d.rectangle([0, 10, 63, 47], fill=10); d.polygon([(0, 14), (8, 2), (63, 2), (63, 10), (56, 16), (0, 16)], fill=9)
+    d.rectangle([0, 14, 54, 45], fill=9); a = np.array(im); r = np.random.default_rng(3)
+    a[(r.random(a.shape) < .16) & (a == 9)] = 10; a[:, 26:29] = 8; a[45:48] = 8
+    return a
+
+
+def hill(seed):
+    r = np.random.default_rng(seed); w, h = 32, 24; o = np.zeros((h, w), np.uint8)
+    ph = r.random(4) * 6
+    for x in range(w):
+        t = np.sin((x + .5) / w * np.pi)
+        top = 13 - 10 * t ** .7 - 1.5 * np.sin(x * .9 + ph[0]) * t - 1.0 * np.sin(x * .5 + ph[1])
+        for y in range(max(0, int(top)), h):
+            l = (y - top); k = r.random()
+            o[y, x] = 3 if y >= 17 else (4 if l < 3 and k < .7 else 5 if k < .45 else 3)
+    return o
+
+
+def cloud():
+    w, h = 64, 24; o = np.zeros((h, w), np.uint8)
+    B_ = [(16, 16, 12, 6), (28, 11, 11, 9), (41, 13, 11, 8), (51, 17, 10, 5), (32, 18, 26, 4)]
+    for y in range(h):
+        for x in range(w):
+            k = max(1 - ((x - a) / c) ** 2 - ((y - b) / d) ** 2 for a, b, c, d in B_)
+            if k > 0: o[y, x] = 7 if y > 15 + 2 * np.sin(x * .5) or (k < .12 and y > 11) else 6
+    return o
+
+
+def checker(w):
+    h = max(2, w // 6); o = np.zeros((h, w), np.uint8)
+    for y in range(h):
+        for x in range(w): o[y, x] = 6 if ((x * 4 // w) + (y * 2 // h)) & 1 else 1
+    return o
+
+
+def smoke(n):
+    w = [10, 16, 24][n]; o = np.zeros((w, w), np.uint8); r = np.random.default_rng(n)
+    for y in range(w):
+        for x in range(w):
+            k = np.hypot(x - w / 2 + .5, y - w / 2 + .5) / (w / 2) + r.normal(0, .16)
+            if k < .9 and (k < .45 or (x + y) & 1): o[y, x] = 6
+    return o
+
+
+# ------------------------------------------------------------- font / HUD
+def bold(ch, w=8):
+    a = np.zeros((8, 8), bool)
+    if ch in GLYPH:
+        for j, row in enumerate(GLYPH[ch].split()):
+            for i, b in enumerate(row):
+                if b == '1': a[j, i + 1:i + 3] = True
+    return a
+
+
+def glyph8(ch, col, bg=0):
+    a = bold(ch); o = np.full((8, 8), bg, np.uint8)
+    s = np.zeros_like(a); s[1:, 1:] = a[:-1, :-1]; o[s] = 1; o[a] = col
+    return o
+
+
+def glyph16(ch, ramp, bg=0):
+    a = np.repeat(bold(ch), 2, 0); a = np.roll(a, 1, 0); o = np.full((16, 8), bg, np.uint8)
+    s = np.zeros_like(a); s[1:, 1:] = a[:-1, :-1]; o[s] = 1
+    for y in range(16): o[y][a[y]] = ramp[y]
+    return o
+
+
+CH8 = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!./-'\":>"
+CH8Y = "0123456789'\":"
+CH16 = "0123456789"
+CH16W = "POSITNHDRAUEMGL"
+CH16K = "0123456789/ "
+CH16L = "TIMEPONSLARG"
+CH8K = " 123456AUTOMICNL"
+CH8H = "123456"
+
+
+def tach():
+    """round rev counter 64x56; needle is a separate animated sprite"""
+    ss = 4; W, H = 64, 56; im = Image.new('L', (W * ss, H * ss), 0); d = ImageDraw.Draw(im); c = (32 * ss, 32 * ss)
+    disc = lambda r, col: d.ellipse([c[0] - r * ss, c[1] - r * ss, c[0] + r * ss, c[1] + r * ss], fill=col)
+    disc(31.5, 1); disc(30.5, 7); disc(28.5, 13); disc(27.5, 1)
+    ang = lambda k: np.radians(215 - 250 * k / 14)          # k = rpm x1000
+    for k in np.arange(0, 14.01, .5):
+        a = ang(k); r0 = 24.5 if k == int(k) else 26
+        d.line([(c[0] + np.cos(a) * r0 * ss, c[1] - np.sin(a) * r0 * ss), (c[0] + np.cos(a) * 27.5 * ss, c[1] - np.sin(a) * 27.5 * ss)], fill=10 if k >= 12 else 6, width=5)
+    d.arc([c[0] - 27 * ss, c[1] - 27 * ss, c[0] + 27 * ss, c[1] + 27 * ss], -np.degrees(ang(12)), -np.degrees(ang(14)), fill=10, width=3 * ss)
+    disc(4, 7)
+    a = np.array(im)[::ss, ::ss].copy()
+    s = Image.fromarray(a); d = ImageDraw.Draw(s)
+    for k in (2, 4, 6, 8, 10, 12, 14):
+        t = ang(k); x, y = 32 + np.cos(t) * 19, 32 - np.sin(t) * 19; tx = str(k); w = 4 * len(tx)
+        for i, ch in enumerate(tx): tiny(d, (int(x - w / 2 + i * 4), int(y - 2)), ch, 10 if k >= 12 else 6)
+    return np.array(s)
+
+
+TINY = {'0': '757575757', '1': None}
+T35 = dict(zip('0123456789', ['111101101101111', '010110010010111', '111001111100111', '111001011001111', '101101111001001',
+                              '111100111001111', '111100111101111', '111001001010010', '111101111101111', '111101111001111']))
+
+
+def tiny(d, xy, ch, c):
+    for i, b in enumerate(T35[ch]):
+        if b == '1': d.point((xy[0] + i % 3, xy[1] + i // 3), fill=c)
+
+
+def needle(i):
+    """32 positions, 40x40 centred on the hub"""
+    ss = 4; im = Image.new('L', (40 * ss, 40 * ss), 0); d = ImageDraw.Draw(im); a = np.radians(215 - 250 * i / 31)
+    c, s = np.cos(a), -np.sin(a); o = 20 * ss
+    d.polygon([(o + c * 17 * ss, o + s * 17 * ss), (o - s * 1.6 * ss - c * 4 * ss, o + c * 1.6 * ss - s * 4 * ss), (o + s * 1.6 * ss - c * 4 * ss, o - c * 1.6 * ss - s * 4 * ss)], fill=9)
+    a = np.array(im).reshape(40, ss, 40, ss); return ((a > 0).mean((1, 3)) > .35).astype(np.uint8) * 9
+
+
+def course_map(track):
+    pts = np.array(track['map']); ss = 4; W, H = 64, 72; im = Image.new('L', (W * ss, H * ss), 0); d = ImageDraw.Draw(im)
+    q = [(x * ss, y * ss) for x, y in pts] + [(pts[0][0] * ss, pts[0][1] * ss)]
+    for w, c in ((5.2, 1), (2.6, 11)):
+        d.line(q, fill=c, width=int(w * ss), joint='curve')
+        for x, y in q: r = w * ss / 2; d.ellipse([x - r, y - r, x + r, y + r], fill=c)
+    a = np.array(im).reshape(H, ss, W, ss); cy = (a == 11).mean((1, 3)); bl = (a > 0).mean((1, 3))
+    o = np.zeros((H, W), np.uint8); o[bl > .5] = 1; o[cy > .45] = 11
+    x, y = int(pts[0][0]), int(pts[0][1]); o[y - 1:y + 2, x - 1:x + 2] = 6
+    return o
+
+
+# ----------------------------------------------------------------- planes
+def dedupe(img, pal, prio, pool, index):
+    """index image -> tilemap words; pool grows with unique tiles (h-flip aware)"""
+    t = pack(img); H, W = t.shape[:2]; m = np.zeros((H, W), np.uint16); un = img.reshape(H, 8, W, 8).transpose(0, 2, 1, 3)
+    for y in range(H):
+        for x in range(W):
+            k = t[y, x].tobytes(); f = pack(un[y, x][:, ::-1])[0, 0].tobytes()
+            if k in index: v = index[k]
+            elif f in index: v = index[f] | 0x800
+            else: v = index[k] = len(pool); pool.append(k)
+            m[y, x] = v ^ 0 | pal << 13 | prio << 15
+    return m
+
+
+def road_plane():
+    """1024x256: line s holds a road 4*s pixels wide, centred on x=512"""
+    W, H = 1024, 256; o = np.zeros((H, W), np.uint8)
+    var = []
+    for v in range(4):
+        n = np.full((8, 8), 2, np.uint8); r = np.random.default_rng(40 + v)
+        for c in (3, 3, 4, 4, 5, 5, 5): n[r.integers(8), r.integers(8)] = c
+        var.append(n)
+    pick = np.random.default_rng(5).integers(0, 4, (64,))
+    for ty in range(32):
+        for tx in range(64): o[ty * 8:ty * 8 + 8, tx * 8:tx * 8 + 8] = var[(pick[tx] + ty * 3 + (ty >> 2)) % 4]
+    for s in range(H):
+        half = 2 * s; o[s, :512 - half] = 0
+        if s < 3: o[s, 512 - half:512] = 2
+        th = 0 if s < 5 else 1 if s < 24 else 2 if s < 56 else 4 if s < 120 else 6
+        if th: o[s, 512 - half + th:512 - half + 2 * th] = 6
+    o[:, 512:] = o[:, :512][:, ::-1]
+    return o
+
+
+def back_plane():
+    """1024x224: left half sky, right half ground (the After Burner II trick)"""
+    o = np.full((224, 1024), 2, np.uint8); var = []
+    for v in range(4):
+        n = np.full((8, 8), 3, np.uint8); r = np.random.default_rng(80 + v)
+        for c in (4,) * 4 + (5,) * 4: n[r.integers(8), r.integers(8)] = c
+        var.append(n)
+    p = np.random.default_rng(6).integers(0, 4, (28, 64))
+    for y in range(28):
+        for x in range(64): o[y * 8:y * 8 + 8, 512 + x * 8:520 + x * 8] = var[p[y, x]]
+    return o
+
+
+def title(big_bike):
+    """logo on PAL0 (plane A), scene on PAL2 / PAL1 (plane B)"""
+    fp = '/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf'
+    if not os.path.exists(fp): fp = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+    ss = 4; W, H = 320, 224; o = np.zeros((H, W), np.uint8)
+
+    def word(txt, size, xy, ramp, shear=.22, squash=1.0, out=2):
+        f = ImageFont.truetype(fp, size * ss); im = Image.new('L', (W * ss, H * ss), 0)
+        ImageDraw.Draw(im).text((xy[0] * ss, xy[1] * ss), txt, font=f, fill=255)
+        bb = im.getbbox(); cy = bb[3]
+        im = im.transform(im.size, Image.AFFINE, (1, shear, -shear * cy, 0, 1 / squash, cy - cy / squash))
+        a = np.array(im.resize((W, H), Image.BOX)) > 120
+        big = np.array(Image.fromarray(a).filter(ImageFilter.MaxFilter(1 + 2 * out)))
+        o[np.roll(big, (3, 3), (0, 1))] = 1; o[big] = 1
+        rim = np.array(Image.fromarray(a).filter(ImageFilter.MaxFilter(3))); o[rim] = ramp[-1]
+        ys = np.flatnonzero(a.any(1)); y0, y1 = ys[0], ys[-1] + 1
+        for y in range(y0, y1):
+            k = (y - y0) / (y1 - y0) * (len(ramp) - 1); i = int(k + BAY[y % 2]); o[y, a[y]] = ramp[min(i, len(ramp) - 2)]
+            if (k % 1) > .55: xs = np.arange(W) % 2 == y % 2; o[y, a[y] & xs] = ramp[min(int(k) + 1, len(ramp) - 2)]
+    BAY = [0, 0]
+    word('GP', 72, (28, 4), [6, 6, 7, 12, 11, 6, 7, 13], squash=.95)
+    word('RIDER', 56, (58, 60), [8, 8, 9, 10, 10, 9, 8, 6], squash=.95)
+    # scene: enlarged leaning bike
+    m = big_bike[:, ::-1]
+    sc = np.zeros((H, W), np.uint8)
+    sc[44:44 + 176, 142:142 + 176] = m
+    return o, sc
+
+
+def main():
+    track = json.load(open(ROOT + '/tools/track.json')); hdr = []; sheet = Sheet(); fr = {}
+    with Pool(4) as p:
+        jk = p.starmap_async(kerb, [(z, r) for r in KERB_ROLL for z in KERB_Z]); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
+        # player: 9 lean steps streamed by DMA
+        pl = [(0, 0), (8, .1), (16, .35), (25, .65), (34, .9), (43, 1.0)]
+        rv_px = [44, 34, 26, 19.5, 14.5, 10.5, 7.5, 5]; rv_l = [(0, 0), (22, .55), (41, 1.0)]
+        jobs = [(144, 104, 52, np.radians(a), h, 3, 5, True, 0.0, 80) for a, h in pl]
+        for s in rv_px:
+            for a, h in rv_l: n = int(s * 2.4) + 8; jobs.append((n, n, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .09)), True, 0.0, n / 2 + s * .2))
+        jobs.append((176, 176, 104, np.radians(38), .95, 3, 12, True, 0.0, 124))        # title screen
+        # ray-marching is the slow part: cache it on (model source, job list)
+        key = hashlib.sha1(open(B.__file__, 'rb').read() + repr(jobs).encode()).hexdigest()[:16]
+        cf = os.path.join(tempfile.gettempdir(), 'gprider_%s.pkl' % key)
+        if os.path.exists(cf): R = pickle.load(open(cf, 'rb'))
+        else: R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
+        ttl = title(R[-1]); krb, rp, bp = jk.get(), jr.get(), jb.get()
+    bikes = Sheet()
+    fr['PLAYER'] = [bikes.add(R[i], 80, 99) for i in range(len(pl))]
+    fr['RIVAL'] = [bikes.add(R[len(pl) + i], int(jobs[len(pl) + i][9]), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for i in range(len(rv_px) * 3)]
+    fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
+
+    fr['KERB'] = [sheet.add(*k_) for k_ in krb]
+    fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(3) for t in (0, .19) for z in PATCH_Z]
+    assert all(len(sheet.frames[i][2]) == 1 for i in fr['PATCH'])      # game.c relies on it
+    fr['TREE'] = [sheet.add(*tree(h)) for h in (56, 40, 28, 20, 14, 8)]
+    for nm, big, sizes in (('BOARDA', board(0), (64, 48, 32, 22, 14, 8)), ('BOARDB', board(1), (64, 48, 32, 22, 14, 8)),
+                           ('ARROW', arrow(), (32, 24, 16, 12, 8, 6)), ('BALE', bale(), (32, 24, 16, 12, 8, 5))):
+        fr[nm] = []
+        for w in sizes:
+            h = max(3, round(big.shape[0] * w / big.shape[1])); fr[nm].append(sheet.add(scaled(big, w, h), w / 2, h))
+    fr['HILL'] = [sheet.add(hill(s), 16, 16) for s in (1, 2)]
+    fr['CLOUD'] = [sheet.add(cloud(), 32, 12)]
+    fr['CHECK'] = [sheet.add(checker(w), w / 2, max(2, w // 6)) for w in (32, 20, 12, 8)]
+    fr['SMOKE'] = [sheet.add(smoke(n), [5, 8, 12][n], [5, 8, 12][n]) for n in range(3)]
+    fr['TACH'] = [sheet.add(tach(), 0, 0)]
+    fr['MAP'] = [sheet.add(course_map(track), 0, 0)]
+    dot = np.zeros((8, 8), np.uint8); dot[0:5, 0:5] = 1; dot[1:4, 1:4] = 10; fr['DOT'] = [sheet.add(dot, 2, 2)]
+    dot = np.zeros((8, 8), np.uint8); dot[0:4, 0:4] = 1; dot[1:3, 1:3] = 8; fr['DOT'].append(sheet.add(dot, 2, 2))
+    lamp = Image.new('L', (24, 24), 0); d = ImageDraw.Draw(lamp); d.rectangle([0, 0, 23, 23], fill=1); d.ellipse([3, 3, 20, 20], fill=13)
+    off = np.array(lamp); red = off.copy(); red[red == 13] = 10; red[6:10, 7:11] = 9; grn = off.copy(); grn[grn == 13] = 14; grn[6:10, 7:11] = 6
+    fr['LAMP'] = [sheet.add(off, 0, 0), sheet.add(red, 0, 0), sheet.add(grn, 0, 0)]
+
+    # planes and fonts share one pool, tile 0 is blank
+    pool = [bytes(32)]; ix = {bytes(32): 0}
+    mA = dedupe(rp, 0, 0, pool, ix); mB = dedupe(bp, 1, 0, pool, ix); nplane = len(pool)
+    font = []
+    def tl(img): t = pack(img); [font.append(t[y, x].tobytes()) for x in range(t.shape[1]) for y in range(t.shape[0])]
+    marks = {}
+    for nm, chars, fn in (('FONT8', CH8, lambda c: glyph8(c, 6)), ('FONT8Y', CH8Y, lambda c: glyph8(c, 8)),
+                          ('FONT16', CH16, lambda c: glyph16(c, [8] * 9 + [8, 9, 8, 9, 9, 9, 9])),
+                          ('FONT16K', CH16K, lambda c: glyph16(c, [8] * 9 + [8, 9, 8, 9, 9, 9, 9], 1)),
+                          ('FONT16W', CH16W, lambda c: glyph16(c, [6] * 9 + [6, 7, 6, 7, 7, 7, 7])),
+                          ('FONT16L', CH16L, lambda c: glyph16(c, [12] * 3 + [11, 12, 11, 11, 11, 11, 6, 11, 6, 6, 6, 6, 6], 1)),
+                          ('FONT8K', CH8K, lambda c: glyph8(c, 7, 1)), ('FONT8H', CH8H, lambda c: glyph8(c, 8, 1))):
+        marks[nm] = len(font)
+        for c in chars: tl(fn(c))
+    marks['BLACK'] = len(font); font.append(b'\x11' * 32)
+    marks['KMH'] = len(font); k = Image.new('L', (24, 8), 0); d = ImageDraw.Draw(k)
+    for i, c in enumerate('KM/H'):
+        for j, row in enumerate(GLYPH[c].split()):
+            for q, b in enumerate(row):
+                if b == '1': d.point((i * 6 + q, j), fill=6)
+    tl(np.array(k))
+
+    tA, tB = ttl; tp = [bytes(32)]; ti = {bytes(32): 0}
+    tmB = dedupe(tB, 2, 0, tp, ti); tmA = dedupe(tA, 0, 1, tp, ti)
+    big = lambda a: a.astype('>u2').tobytes()
+    W = lambda n, b: open(RES + n, 'wb').write(b)
+    W('plane_tiles.bin', b''.join(pool)); W('road_map.bin', big(mA)); W('back_map.bin', big(mB)); W('font_tiles.bin', b''.join(font))
+    W('sheet_tiles.bin', b''.join(sheet.tiles)); W('bike_tiles.bin', b''.join(bikes.tiles))
+    W('title_tiles.bin', b''.join(tp)); W('title_a.bin', big(tmA)); W('title_b.bin', big(tmB))
+
+    c = ['/* generated by tools/gen_gfx.py - do not edit */', '#include "gfx_data.h"', '']
+    h = ['/* generated by tools/gen_gfx.py - do not edit */', '#ifndef GFX_DATA_H', '#define GFX_DATA_H', '#include <genesis.h>', '',
+         'typedef struct { s16 dy; u16 size, tile; s16 dx, dxf; } Piece;   /* SAT order; size is pre-shifted, dxf = dx when h-flipped */',
+         'typedef struct { const Piece *p; u16 first, count, n; s16 r, up, dn; } Frame;   /* 16 bytes; r/up/dn = extent for culling */', 'extern const Frame frames[];', 'extern const u16 game_pal[64];']
+    fl = []; piece = []; base = 0
+    names = {id(sheet): 'S', id(bikes): 'B'}
+    for sh in (sheet, bikes):
+        for first, cnt, pcs in sh.frames:
+            xs = [int(np.floor(q[0])) for q in pcs]; r_ = max(max(abs(a_), abs(a_ + q[2] * 8)) for a_, q in zip(xs, pcs))
+            up = min(int(np.floor(q[1])) for q in pcs); dn = max(int(np.floor(q[1])) + q[3] * 8 for q in pcs)
+            fl.append('  { &pieces[%d], %d, %d, %d, %d, %d, %d },' % (len(piece), first, cnt, len(pcs), r_, up, dn))
+            for dx, dy, w, hh, t in pcs: piece.append('  { %d, 0x%04X, %d, %d, %d },' % (int(np.floor(dy)), ((w - 1) << 2 | (hh - 1)) << 8, t, int(np.floor(dx)), -int(np.floor(dx)) - w * 8))
+    off = {}; bike_names = ('PLAYER', 'RIVAL', 'NEEDLE')
+    for n, l in fr.items(): h.append('#define FR_%s %d' % (n, l[0] + (len(sheet.frames) if n in bike_names else 0)))
+    c += ['static const Piece pieces[] = {'] + piece + ['};', '', 'const Frame frames[] = {'] + fl + ['};', '']
+    pal = [int(x, 16) for p_ in PALS for x in p_]
+    c += ['const u16 game_pal[64] = { ' + ', '.join('0x%03X' % v for v in pal) + ' };']
+    for n, v in marks.items(): h.append('#define TI_%s %d' % (n, v))
+    h += ['#define CH16 "%s"' % CH16, '#define CH8 "%s"' % CH8.replace('"', '\\"'), '#define CH8Y "%s"' % CH8Y.replace('"', '\\"'), '#define CH16L "%s"' % CH16L, '#define CH16K "%s"' % CH16K, '#define CH16W "%s"' % CH16W, '#define CH8K "%s"' % CH8K, '#define CH8H "%s"' % CH8H]
+    h += ['#define N_PLANE_TILES %d' % len(pool), '#define N_FONT_TILES %d' % len(font), '#define N_SHEET_TILES %d' % len(sheet.tiles), '#define N_TITLE_TILES %d' % len(tp),
+          '#define PLAYER_TILES %d' % max(bikes.frames[i][1] for i in fr['PLAYER']), '#define RIVAL_TILES %d' % max(bikes.frames[i][1] for i in fr['RIVAL']),
+          '#define NEEDLE_TILES %d' % max(bikes.frames[i][1] for i in fr['NEEDLE']), '#endif', '']
+    open(ROOT + '/inc/gfx_data.h', 'w').write('\n'.join(h)); open(ROOT + '/src/gfx_data.c', 'w').write('\n'.join(c) + '\n')
+    print('plane', nplane, 'font', len(font), 'sheet', len(sheet.tiles), 'title', len(tp), 'bikes', len(bikes.tiles))
+    print({n: sum((sheet if n not in bike_names else bikes).frames[i][1] for i in l) for n, l in fr.items()}); print([x for x in h if '_TILES' in x])
+    fixed = len(pool) + len(font) + len(sheet.tiles); print('resident', fixed)
+    # preview for humans
+    if len(sys.argv) > 1:
+        pv = np.zeros((640, 1024, 3), np.uint8) + 70; R3 = [B.rgb(p_) for p_ in PALS]
+        def blit(im, x, y, p_): v = pv[y:y + im.shape[0], x:x + im.shape[1]]; im = im[:v.shape[0], :v.shape[1]]; v[im > 0] = R3[p_][im][im > 0]
+        x = 0
+        for i in range(6): blit(R[i][:, 32:], x, 0, 2); x += 112
+        x = 0
+        for i in range(24): blit(R[6 + i], x, 110, 3); x += R[6 + i].shape[1]
+        for j, r in enumerate(KERB_ROLL):
+            x = 0
+            for z in KERB_Z: im = kerb(z, r)[0]; blit(im[30:70], x - 80, 230 + j * 40, 2 + (j & 1)) if x else blit(im[30:70, 80:], 0, 230 + j * 40, 2); x += 130
+        x = 0
+        for t in (0, .19):
+            for z in PATCH_Z: im = patch(0, z, t)[0]; blit(im, x, 360, 0); blit(im, x, 390, 1); x += im.shape[1]
+        x = 0
+        for hh in (56, 40, 28, 20, 14, 8): im = tree(hh)[0]; blit(im, x, 430, 1); x += im.shape[1] + 4
+        for im, w, q in ((board(0), 64, 32), (board(1), 64, 32), (arrow(), 32, 32), (bale(), 32, 24), (board(0), 32, 16)): blit(scaled(im, w, q), x, 430, 1); x += w + 4
+        blit(hill(1), x, 430, 1); blit(hill(2), x + 34, 430, 1); blit(cloud(), x + 70, 430, 1); blit(tach(), x + 140, 430, 0); blit(needle(20), x + 152, 442, 0); blit(course_map(track), x + 210, 430, 0)
+        blit(tA[:130, :310], 680, 0, 0); pv[500:640, 0:1024] = 20; blit(tB[60:200], 700, 500, 2); blit(road_plane()[100:200, 300:724], 0, 520, 0)
+        Image.fromarray(pv).resize((2048, 1280), 0).save(sys.argv[1])
+
+
+if __name__ == "__main__": main()

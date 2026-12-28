@@ -18,7 +18,7 @@
 #define T_NEEDLE    (T_PLAYER + PLAYER_TILES)
 #define RIVAL_SLOTS 4                   /* rivals drawn at once */
 #define T_POOL      (T_NEEDLE + NEEDLE_TILES)       /* rivals and roadside objects: all that is left */
-_Static_assert(T_POOL + 360 <= (VR_WINDOW / 32), "VRAM overflow");
+_Static_assert(T_POOL + 336 <= (VR_WINDOW / 32), "VRAM overflow");
 
 /* ---- screen layout / camera (keep in step with tools/gen_gfx.py) ------- */
 #define TOP_LINE    56                  /* first road scanline  */

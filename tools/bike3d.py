@@ -19,6 +19,8 @@ for n_, d_, m_ in (('RR', 6, 7), ('RY', 8, 9), ('RG', 10, 11)):
     LIV[n_] = dict(BASE, lamp=[6, 7], visor=[BLK, TYR], fair=C, fair2=W_, tank=C, stripe=W_, hump=K, torso=C, yoke=C, band1=W_, band2=W_,
                    helmet=C, helmet2=W_, leg=K, seat=K, knee=W_, shin=C, arm=C, sleeve=C, glove=K)
 MATS = list(LIV['P'])
+STEER = -.15                                       # the front wheel turns into the corner with the machine
+BIKE, RIDER = 1.14, .84
 
 
 def cap(p, a, b, r0, r1=None):
@@ -56,16 +58,19 @@ def wheel(p, c, R, w, r):
     return np.linalg.norm(np.maximum(d, 0), axis=-1) + np.minimum(d.max(-1), 0) - r
 
 
-def scene(p, hang, tuck, steer=0.0):
-    """hang: 0..1 how far the rider hangs off to -x (left), steer: front wheel angle"""
+def scene(p, hang, tuck, steer=0.0, side=0.0):
+    """hang: 0..1 how far the rider hangs off to -x (left), steer: front wheel angle,
+    side: 0..1 how far the machine is seen from the side"""
     L = []
     add = lambda m, d: L.append((MATS.index(m), d))
-    # --- machine
+    # --- machine, BIKE times life size
+    world = p; p = p / BIKE
     add('tyre', wheel(p, (0, .33, 0), .33, .125, .10))
     add('metal', wheel(p, (0, .33, 0), .17, .14, .02))
-    q = p - np.array([0, .31, 1.40]); c, s_ = np.cos(steer), np.sin(steer)
+    q = p - np.array([0, .31, 1.40 + .18 * side])
+    c, s_ = np.cos(steer), np.sin(steer)
     q = np.stack([q[..., 0] * c - q[..., 2] * s_, q[..., 1], q[..., 0] * s_ + q[..., 2] * c], -1)
-    add('tyre', wheel(q, (0, 0, 0), .31, .07, .06)); add('metal', wheel(q, (0, 0, 0), .20, .075, .02))
+    add('tyre', wheel(q, (0, 0, 0), .31, .07, .06)); add('metal', wheel(q, (0, 0, 0), .20, .085, .02))
     for s in (-1, 1):
         add('metal', cap(p, (s * .165, .36, .0), (s * .15, .48, .55), .035))
         add('metal', cap(p, (s * .215, .62, -.12), (s * .16, .42, .55), .062, .05))
@@ -82,7 +87,10 @@ def scene(p, hang, tuck, steer=0.0):
     add('fair2', box(p, (0, .885, -.115), (.10, .055, .03), .02, -.2))
     add('lamp', box(p, (0, .80, -.05), (.055, .022, .05), .015))
     add('fair', box(p, (0, 1.02, 1.30), (.20, .14, .18), .09))
-    # --- rider
+    L = [(a, d * BIKE) for a, d in L]
+    # --- rider, RIDER times life size, sitting at the same spot of the bigger machine
+    seat = np.array([0, .98, .15]); p = (world - seat * BIKE) / RIDER + seat; n0 = len(L)
+    at = lambda *q_: (np.array(q_) - seat) * BIKE / RIDER + seat              # a point of the machine in the rider's units
     hx = -.21 * hang
     hip = np.array([hx, 1.04, .22]); sh = np.array([hx * 1.45, 1.36 - .06 * tuck, .66])
     ta, tb = hip + [0, .03, .02], sh + [0, -.02, 0]
@@ -97,17 +105,18 @@ def scene(p, hang, tuck, steer=0.0):
     for s in (-1, 1):
         inn = hang if s < 0 else 0.0
         knee = np.array([s * (.29 + .30 * inn) + hx * .5, .84 - .20 * inn, .56 - .05 * inn])
-        foot = np.array([s * .235, .50, .16])
+        foot = at(s * .235, .50, .16)
         add('leg', cap(p, hip + [s * .11, -.05, .02], knee, .115, .085))
         add('knee', ell(p, knee + [s * .035, 0, -.005], (.07, .085, .085)))
         add('shin', cap(p, knee, foot + [0, .06, 0], .075, .06))
         add('band2', band(p, knee, foot + [0, .06, 0], .075, .06, .45, .62)); add('band1', band(p, knee, foot + [0, .06, 0], .075, .06, .62, .75))
         add('dark', cap(p, foot + [0, .02, -.05], foot + [0, -.04, .16], .06))
-        el = sh + np.array([s * .32 + hx * .15, -.23, .12]); hand = np.array([s * .32, 1.0, .90]); a0 = sh + [s * .16, .02, 0]
+        el = sh + np.array([s * .34 + hx * .15, -.22, .20]); hand = at(s * .32, 1.0, .90); a0 = sh + [s * .16, .02, 0]
         add('arm', cap(p, a0, el, .092, .07))
         add('sleeve', band(p, a0, el, .092, .07, -1, .45)); add('band2', band(p, a0, el, .092, .07, .45, .62)); add('band1', band(p, a0, el, .092, .07, .62, .76))
         add('arm', cap(p, el, hand, .065, .05))
         add('glove', ell(p, hand, (.055, .05, .06)))
+    L = L[:n0] + [(a, d * RIDER) for a, d in L[n0:]]
     m = np.array([a for a, _ in L]); d = np.stack([b for _, b in L], -1)
     return d, m
 
@@ -134,7 +143,7 @@ def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, 
         return np.stack([x * c + y * s, -x * s + y * c + .02 * abs(s), z], -1)
 
     def dist(P):
-        d, m = scene(tobike(P), hang, hang, -yaw * .8)
+        d, m = scene(tobike(P), hang, hang, STEER * yaw, abs(np.sin(yaw)))
         return d, m
 
     O = np.broadcast_to(cam, D.shape).reshape(-1, 3); DD = D.reshape(-1, 3)
@@ -179,8 +188,8 @@ def render(w, h, scale, lean=0.0, hang=0.0, ss=3, foot=5, shadow=True, yaw=0.0, 
                 nb = np.roll(dep, sh, ax); jump = inside & np.roll(inside, sh, ax) & (dep - nb > .13)
                 out[jump] = np.where(np.isin(out[jump], (TYR, BLK)), BLK, BLK)
         if shadow:
-            gy = h - foot + max(1, scale * .015); rx = scale * (.36 + .30 * abs(s)); ry = max(1.0, scale * .055)
-            cxs = cx - s * scale * .38
+            gy = h - foot + max(1, scale * .015); sd = abs(np.sin(yaw)); rx = scale * (.38 + .30 * abs(s) + .35 * sd); ry = max(1.0, scale * .055)
+            cxs = cx - s * scale * .38 - scale * .35 * sd
             e2 = ((xx - cxs) / rx) ** 2 + ((yy - gy) / ry) ** 2 <= 1
             out[e2 & (out == 0)] = BLK
         res.append(out)

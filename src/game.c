@@ -566,8 +566,8 @@ static __attribute__((noinline)) void draw_player(void)
         else f = 0;
         if (st_timer >= 44 && (tick & 2)) return;               /* blinking back to life */
     }
-    else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 3) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
-    else if (f == 5 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 2) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
+    else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
+    else if (f == 5 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
     if (f + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + f, T_PLAYER); pframe_vram = f + FR_PLAYER; }
     spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
 }

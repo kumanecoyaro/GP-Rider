@@ -171,6 +171,7 @@ static __attribute__((noinline)) void move_player(void)
         if ((pad & BUTTON_A) && state == ST_RACE) acc = -78;
         if (offroad && k > 85) acc = -90;
         if (lean > 40 || lean < -40) acc -= 6;                  /* scrubbing speed in the corner */
+        acc -= trk_slope[(u16) (ppos >> 11)] >> 7;              /* uphill drags, downhill pulls */
         s16 v = speed + acc; if (v < 0) v = 0; if (v > 292 * 16) v = 292 * 16; speed = v;
     }
     else if (state == ST_CRASH || state == ST_OVER) speed = speed > 60 ? speed - 60 : 0;
@@ -556,13 +557,14 @@ static __attribute__((noinline)) void draw_hud_sprites(void)
     spr_add(FR_MAP, T_SHEET, 250, 60, 0);
 }
 
+#define N_POSE 8
 static u16 pose;
 static void pick_pose(void)                      /* before anything else is streamed: this one cannot wait */
 {   /* with some play, so that it does not flicker between two drawings */
     s16 al = lean < 0 ? -lean : lean;
-    if (al > pose * 13 + 9 || al + 9 < pose * 13) pose = (al + 6) / 13;
-    if (al >= 62 || pose > 5) pose = 5; else if (al < 5) pose = 0;
-    if (state == ST_CRASH) pose = st_timer < 44 ? 5 - ((st_timer >> 2) & 1) : 0;
+    if (al > pose * 9 + 6 || al + 6 < pose * 9) pose = (al + 4) / 9;
+    if (al >= 62 || pose > N_POSE - 1) pose = N_POSE - 1; else if (al < 4) pose = 0;
+    if (state == ST_CRASH) pose = st_timer < 44 ? N_POSE - 1 - ((st_timer >> 2) & 1) : 0;
     if (pose + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + pose, T_PLAYER); pframe_vram = pose + FR_PLAYER; }
 }
 
@@ -577,7 +579,7 @@ static __attribute__((noinline)) void draw_player(void)
         if (st_timer >= 44 && (tick & 2)) return;               /* blinking back to life */
     }
     else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
-    else if (f == 5 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
+    else if (f == N_POSE - 1 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
     spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
 }
 

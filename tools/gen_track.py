@@ -20,11 +20,13 @@ da = -np.diff(np.r_[a, a[0] + round((a[-1] - a[0]) / (2 * np.pi)) * 2 * np.pi]);
 print('turn sum', np.degrees(da.sum()), 'first corner', np.degrees(da[:N // 6].sum()))
 curv = np.convolve(np.r_[da[-2:], da, da[:2]], [.1, .22, .36, .22, .1], 'valid') / SEG      # rad/m
 print('min radius', 1 / abs(curv).max()); lim = 1 / 38.0; curv = np.clip(curv, -lim, lim)
-# elevation (m) by fraction of the lap, from the well known shape of the circuit
-E = [(0, 12), (.06, 4), (.105, 0), (.14, 2), (.20, 14), (.27, 29), (.315, 33), (.36, 30), (.405, 22), (.44, 21), (.47, 26), (.52, 33), (.57, 36), (.62, 37), (.665, 33),
-     (.70, 27), (.76, 24), (.80, 30), (.85, 33), (.885, 33), (.925, 28), (.96, 20), (1, 12)]
-t = np.arange(N) / N; ex, ey = np.array(E).T; el = np.interp(t, ex, ey)
-k2 = np.hanning(43); k2 /= k2.sum(); el = np.convolve(np.r_[el[-21:], el, el[:21]], k2, 'valid'); slope = np.diff(np.r_[el, el[0]]) / SEG
+# elevation: ground heights under the centre line every 8 m (tools/get_elevation.py).  The raw model is noisy (trees, stands, bridge),
+# so spikes go with a median, the rest with a 200 m window, and no gradient is steeper than the real maximum of 7.8 %
+el = np.array(json.load(open(D + 'suzuka_elev.json'))); el = np.interp(np.arange(N) / N, np.arange(len(el)) / len(el), el, period=1)
+def around(v, n): return np.stack([np.roll(v, q) for q in range(-n, n + 1)])
+el = np.median(around(el, 7), 0); k2 = np.hanning(27); k2 /= k2.sum(); el = (around(el, 13) * k2[:, None]).sum(0)
+slope = np.clip(np.diff(np.r_[el, el[0]]) / SEG, -.078, .078); slope -= slope.mean(); h_ = np.cumsum(slope) * SEG
+print('elevation range %.1f m, gradient %.1f .. %.1f %%' % (np.ptp(h_), slope.min() * 100, slope.max() * 100)); print('height every 5 %:', *(h_ - h_.min())[::N // 20].round().astype(int))
 rot = xy.copy(); m = p[::4]                                             # map: north up, scaled into 58x66
 # rotate so that the course is upright like the arcade map
 def fit(deg):

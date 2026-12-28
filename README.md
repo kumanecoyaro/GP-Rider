@@ -26,7 +26,9 @@ ROM はリポジトリに含めていません。下の手順でビルドして�
 | 路面のスピード感 | スプライト。アフターバーナー II の地上物を路面に見立て、その距離の路面 BG に合わせた色の粒だけを透明地に散らした、道路と見分けのつかない絵を 4 m おきに並べて手前へ流す。粒は路面より一段だけ明るい。輪郭や塗りは持たせない（障害物に見えるため）（`draw_patches()`） |
 | 看板・木・わら束 | 1 種類につき 24〜32 段階の大きさを ROM に持ち、必要な大きさだけ VRAM へ DMA 転送して滑らかに拡大（`pool_get()`） |
 | 縁石 | 距離別・傾き別に描いたスプライト。位置は同じ回転式で計算 |
-| バイク | 3D モデルから起こした絵。太い後輪のすぐ後ろから見た構図で、画面の傾きとは別に最大 48 度まで倒れ、上体は内側へ落ちる（`tools/bike3d.py` の `CAMZ, CAMY`、`WIDE`、`BIKE, RIDER`）。自機は青、ライバルは赤・黄・緑 |
+| バイク | 実際のレース写真の車体と姿勢を手本にした 3D モデルから起こした絵（`tools/racer.c`）。8 段階で、倒れるほど横を向き（最大 45 度のバンクで 65 度）、上体は内側へ落ちる。縮尺は全段階で同じ。自機は青、ライバルは赤・黄・緑 |
+| 坂 | 鈴鹿の実際の標高から作った高低差約 41 m。上りは路面がせり上がり、下りは落ち込む。加速にも影響する（`tools/gen_track.py`） |
+| タイトル画 | 実際のレース写真を 3 パレット 45 色に変換（`tools/title_pic.py`） |
 
 30 fps 固定、スプライトは上限の 80 枚までほぼ使い切ります。余った枠は遠くの路面から削ります。
 
@@ -55,7 +57,7 @@ Linux（m68k-elf-gcc）:
 Debian / Ubuntu の `gcc-m68k-linux-gnu` を使う場合は `PREFIX=m68k-linux-gnu-` を付けます。
 このとき SGDK の libmd も `Makefile` と同じ追加フラグで作り直してください。
 
-絵・コース・曲の再生成（Python 3 + numpy + Pillow）: `make assets`
+絵・コース・曲の再生成（Python 3 + numpy + Pillow、gcc）: `make assets`
 
 ## 手持ちの XGM から曲を差し替える
 
@@ -69,8 +71,9 @@ Windows で直接 makefile.gen を使うときは、先に `music/songs.res`（�
 
 ## 素材
 
-絵・曲・効果音はすべて `tools/` のスクリプトで生成したもので、市販ゲームのデータは含みません。
+タイトル画を除く絵・曲・効果音はすべて `tools/` のスクリプトで生成したもので、市販ゲームのデータは含みません。
+タイトル画の元は Ronnie Macdonald 氏の写真 ["BSB 68e"](https://www.flickr.com/photos/ronmacphotos/464261653)（[CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)）です。切り抜き・減色し、名前・ロゴ・ゼッケンを消して配色を変えています（`art/title_photo.jpg` は加工前の写真）。写っている方や撮影者がこのゲームを支持しているわけではありません。
 コースの中心線は [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits)（MIT License）の鈴鹿のデータです。
-高低差は目安の値で、立体交差は橋としては描いていません。
+標高は [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)（Mapzen / Tilezen）の中心線沿いの値を平滑化したもの（`tools/get_elevation.py`）で、測量図ではありません。勾配は実際の最大とされる 7.8 % で頭打ちにしています。立体交差は橋としては描いていません。
 
 個人制作のファンメイド作品で、セガおよび鈴鹿サーキットとは関係ありません。

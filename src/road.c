@@ -53,7 +53,7 @@ __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
     avg = div16(gy[GRID] * 128L, GRID);
     s16 g = 0, *oy = gy + 1;
     for (k = GRID; k; k--) { g += (s16) avg; *oy++ -= g >> 7; }
-    horizon_y = HORIZON + bump - (s16) (avg >> 8);
+    horizon_y = HORIZON + bump - (s16) (avg >> 7);                  /* climbs rise up in front, descents drop away */
     at_hy = horizon_y << 3; at_camx = camx;
 }
 
@@ -148,8 +148,14 @@ __attribute__((noinline)) void road_raster(void)
     if (r_sin >= 0) { ta = scan_edge(ax, ay, lx, BAR_LINE - 1, NS - 2); tb = inner_edge(bx, by, rx, ax, ay, lx, &ta, 640); }
     else            { tb = scan_edge(bx, by, rx, BAR_LINE - 1, NS - 2); ta = inner_edge(ax, ay, lx, bx, by, rx, &tb, -320); }
     s16 top = ta;
-    if (tb < ta) { s16 v = lx[ta]; for (y = ta - 1; y >= tb; y--) lx[y] = v; top = tb; }
-    else         { s16 v = rx[tb]; for (y = tb - 1; y >= ta; y--) rx[y] = v; }
+    if (ta != tb)
+    {   /* one edge goes over the crest before the other: close the road along the crest, which leans with the camera */
+        s16 *o = lx, lo = ta, v = lx[ta], d = rx[tb], st, acc; top = tb;
+        if (ta < tb) { o = rx; lo = tb; v = rx[tb]; d = lx[ta]; top = ta; }
+        d -= v; if (d > 1000) d = 1000; else if (d < -1000) d = -1000;
+        st = div16((s32) d << 5, lo - top); acc = 0;
+        for (y = lo - 1; y >= top; y--) { acc += st; o[y] = v + (acc >> 5); }
+    }
 
     /* --- plane A --- */
     sky_rows = top >> 3; if (sky_rows > 11) sky_rows = 11; else if (sky_rows < 7) sky_rows = 7;

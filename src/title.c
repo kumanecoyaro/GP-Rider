@@ -25,21 +25,20 @@ u16 title_run(void)
         DMA_doDma(DMA_VRAM, (void*) (title_a + y * 80), VR_PLANE_A + y * 256, 40, 2);
         DMA_doDma(DMA_VRAM, (void*) (title_b + y * 80), VR_PLANE_B + y * 256, 40, 2);
     }
-    memcpy(col, game_pal, 128); col[1] = 0x000; col[33] = 0x000;
+    memcpy(col, title_pal, 128); col[0] = 0; col[1] = 0;
     PAL_setColors(0, col, 64, CPU);
-    VDP_setBackgroundColor(13); PAL_setColor(13, 0x420);
+    VDP_setBackgroundColor(1);
     VDP_setEnable(TRUE);
     XGM2_play(bgm_title);
-    text(3, 26, "HOMEBREW 2026", 1);
-    text(3, 21, "SUZUKA  4 LAPS", 1);
+    text(2, 24, "SUZUKA 4 LAPS", 1);
     while (TRUE)
     {
         u16 p = JOY_readJoypad(JOY_1);
         SYS_doVBlankProcess();
         t++;
-        text(3, 15, "PUSH START BUTTON", !(t & 32));
-        text(3, 18, manual ? " AUTOMATIC " : ">AUTOMATIC ", 1);
-        text(3, 19, manual ? ">MANUAL    " : " MANUAL    ", 1);
+        text(2, 26, "PUSH START BUTTON", !(t & 32));
+        text(27, 25, manual ? " AUTOMATIC" : ">AUTOMATIC", 1);
+        text(27, 26, manual ? ">MANUAL   " : " MANUAL   ", 1);
         if ((p & (BUTTON_UP | BUTTON_DOWN)) && !(old & (BUTTON_UP | BUTTON_DOWN))) { manual ^= 1; XGM2_playPCM(sfx_bump, sizeof(sfx_bump), SOUND_PCM_CH2); }
         if ((p & BUTTON_START) && !(old & BUTTON_START)) break;
         if (p) t = 0;
@@ -48,6 +47,6 @@ u16 title_run(void)
     }
     XGM2_playPCM(sfx_beep_hi, sizeof(sfx_beep_hi), SOUND_PCM_CH2);
     XGM2_fadeOutAndStop(30);
-    for (t = 0; t < 36; t++) { text(3, 15, "PUSH START BUTTON", !(t & 4)); SYS_doVBlankProcess(); }
+    for (t = 0; t < 36; t++) { text(2, 26, "PUSH START BUTTON", !(t & 4)); SYS_doVBlankProcess(); }
     return manual;
 }

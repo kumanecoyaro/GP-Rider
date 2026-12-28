@@ -7,6 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from multiprocessing import Pool
 import bike3d as B
+import title_pic
 from font57 import G as GLYPH
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); RES = ROOT + '/res/'
@@ -360,8 +361,8 @@ def back_plane():
     return o
 
 
-def title(big_bike):
-    """logo on PAL0 (plane A), scene on PAL2 / PAL1 (plane B)"""
+def title():
+    """logo on PAL0 (plane A), photograph on the other three palettes (plane B)"""
     fp = '/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf'
     if not os.path.exists(fp): fp = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
     ss = 4; W, H = 320, 224; o = np.zeros((H, W), np.uint8)
@@ -380,13 +381,12 @@ def title(big_bike):
             k = (y - y0) / (y1 - y0) * (len(ramp) - 1); i = int(k + BAY[y % 2]); o[y, a[y]] = ramp[min(i, len(ramp) - 2)]
             if (k % 1) > .55: xs = np.arange(W) % 2 == y % 2; o[y, a[y] & xs] = ramp[min(int(k) + 1, len(ramp) - 2)]
     BAY = [0, 0]
-    word('SUPER', 40, (34, 2), [6, 6, 7, 12, 11, 6, 7, 13], squash=.95)
-    word('HANG-OFF', 46, (22, 40), [8, 8, 9, 10, 10, 9, 8, 6], squash=1.1)
-    # scene: enlarged leaning bike
-    m = big_bike[:, ::-1]
-    sc = np.zeros((H, W), np.uint8)
-    sc[44:44 + 176, 142:142 + 176] = m
-    return o, sc
+    word('SUPER', 30, (14, 0), [6, 6, 7, 12, 11, 6, 7, 13], squash=.95)
+    word('HANG-OFF', 47, (12, 26), [8, 8, 9, 10, 10, 9, 8, 6], squash=.95)
+    sc, lab, pal = title_pic.palettes(title_pic.picture())
+    solid = (o.reshape(28, 8, 40, 8).min((1, 3)) > 0)                        # nothing shows behind the thick of the logo
+    sc[np.repeat(np.repeat(solid, 8, 0), 8, 1)] = 0
+    return o, sc, lab, pal
 
 
 def main():
@@ -394,22 +394,21 @@ def main():
     with Pool(4) as p:
         jk = p.starmap_async(kerb, [(z, r) for r in KERB_ROLL for z in KERB_Z]); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
         # player: 9 lean steps streamed by DMA
-        # lean, body offset, yaw.  The camera rolls the other way by up to 24 degrees on top of it
-        pl = [(0, 0, 0), (11, .25, 5), (21, .5, 10), (31, .75, 16), (40, .95, 21), (48, 1, 26)]
-        rv_px = [42, 33, 25, 19, 14, 10, 7, 5]; rv_l = [(0, 0, 0), (22, .5, 10), (46, 1, 25)]; teams = ('RR', 'RY', 'RG')
+        # lean, body offset, yaw.  The further it leans, the more it shows its side.  The camera rolls the other way on top of it
+        pl = [(0, 0, 0), (8, .12, 9), (16, .27, 18), (24, .45, 28), (31, .62, 38), (37, .78, 48), (42, .90, 57), (45, 1, 65)]
+        rv_px = [42, 33, 25, 19, 14, 10, 7, 5]; rv_l = [(0, 0, 0), (24, .45, 28), (44, .95, 60)]; teams = ('RR', 'RY', 'RG')
         jobs = [(200, 128, 50, np.radians(a), h, 3, 14, True, np.radians(y), 126) for a, h, y in pl]
         for s in rv_px:
             for a, h, y in rv_l:
                 w = int(s * 3.4) + 8; jobs.append((w, int(s * 2.5) + 8, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .13)), True, np.radians(y), w * .62, teams))
-        jobs.append((176, 176, 66, np.radians(48), 1, 3, 26, True, np.radians(26), 136))        # title screen
         # ray-marching is the slow part: cache it on (model source, job list)
-        key = hashlib.sha1(open(B.__file__, 'rb').read() + repr(jobs).encode()).hexdigest()[:16]
+        key = hashlib.sha1(open(B.__file__, 'rb').read() + open(ROOT + '/tools/racer.c', 'rb').read() + repr(jobs).encode()).hexdigest()[:16]
         cf = os.path.join(tempfile.gettempdir(), 'gprider_%s.pkl' % key)
         if os.path.exists(cf): R = pickle.load(open(cf, 'rb'))
-        else: R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
-        ttl = title(R[-1][0]); krb, rp, bp = jk.get(), jr.get(), jb.get()
+        else: B.tool(); R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
+        ttl = title(); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet()
-    fr['PLAYER'] = [bikes.add(R[i][0], 126 - round(40 * np.sin(np.radians(pl[i][0]))), 114) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
+    fr['PLAYER'] = [bikes.add(R[i][0], 126 - round(42 * np.sin(np.radians(pl[i][2]))), 114) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
     fr['RIVAL'] = [bikes.add(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
@@ -457,8 +456,8 @@ def main():
                 if b == '1': d.point((i * 6 + q, j), fill=6)
     tl(np.array(k))
 
-    tA, tB = ttl; tp = [bytes(32)]; ti = {bytes(32): 0}
-    tmB = dedupe(tB, 2, 0, tp, ti); tmA = dedupe(tA, 0, 1, tp, ti)
+    tA, tB, tL, tP = ttl; tp = [bytes(32)]; ti = {bytes(32): 0}
+    tmB = dedupe(tB, 0, 0, tp, ti); tmB = np.where(tmB & 0x7FF, tmB + ((tL + 1) << 13), 0); tmA = dedupe(tA, 0, 1, tp, ti)
     big = lambda a: a.astype('>u2').tobytes()
     W = lambda n, b: open(RES + n, 'wb').write(b)
     W('plane_tiles.bin', b''.join(pool)); W('road_map.bin', big(mA)); W('back_map.bin', big(mB)); W('font_tiles.bin', b''.join(font))
@@ -468,7 +467,7 @@ def main():
     c = ['/* generated by tools/gen_gfx.py - do not edit */', '#include "gfx_data.h"', '']
     h = ['/* generated by tools/gen_gfx.py - do not edit */', '#ifndef GFX_DATA_H', '#define GFX_DATA_H', '#include <genesis.h>', '',
          'typedef struct { s16 dy; u16 size, tile; s16 dx, dxf; } Piece;   /* SAT order; size is pre-shifted, dxf = dx when h-flipped */',
-         'typedef struct { const Piece *p; u16 first, count, n; s16 r, up, dn; } Frame;   /* 16 bytes; r/up/dn = extent for culling */', 'extern const Frame frames[];', 'extern const u16 game_pal[64];']
+         'typedef struct { const Piece *p; u16 first, count, n; s16 r, up, dn; } Frame;   /* 16 bytes; r/up/dn = extent for culling */', 'extern const Frame frames[];', 'extern const u16 game_pal[64], title_pal[64];']
     fl = []; piece = []; base = 0
     names = {id(sheet): 'S', id(bikes): 'B'}
     for sh in (sheet, bikes):
@@ -485,6 +484,8 @@ def main():
     c += ['static const Piece pieces[] = {'] + piece + ['};', '', 'const Frame frames[] = {'] + fl + ['};', '']
     pal = [int(x, 16) for p_ in PALS for x in p_]
     c += ['const u16 game_pal[64] = { ' + ', '.join('0x%03X' % v for v in pal) + ' };']
+    tp_ = pal[:16] + [int(b) << 9 | int(g) << 5 | int(r) << 1 for p_ in tP for r, g, b in [(0, 0, 0), *p_]]
+    c += ['const u16 title_pal[64] = { ' + ', '.join('0x%03X' % v for v in tp_) + ' };']
     for n, v in marks.items(): h.append('#define TI_%s %d' % (n, v))
     h += ['#define CH16 "%s"' % CH16, '#define CH8 "%s"' % CH8.replace('"', '\\"'), '#define CH8Y "%s"' % CH8Y.replace('"', '\\"'), '#define CH16L "%s"' % CH16L, '#define CH16K "%s"' % CH16K, '#define CH16W "%s"' % CH16W, '#define CH8K "%s"' % CH8K, '#define CH8H "%s"' % CH8H]
     h += ['#define N_PLANE_TILES %d' % len(pool), '#define N_FONT_TILES %d' % len(font), '#define N_SHEET_TILES %d' % len(sheet.tiles), '#define N_TITLE_TILES %d' % len(tp),
@@ -499,9 +500,9 @@ def main():
         pv = np.zeros((640, 1024, 3), np.uint8) + 70; R3 = [B.rgb(p_) for p_ in PALS]
         def blit(im, x, y, p_): v = pv[y:y + im.shape[0], x:x + im.shape[1]]; im = im[:v.shape[0], :v.shape[1]]; v[im > 0] = R3[p_][im][im > 0]
         x = 0
-        for i in range(6): blit(R[i][0][:, 30:], x, 0, 2); x += 160
+        for i in range(8): blit(R[i][0][:, 40:168], x, 0, 2); x += 128
         x = 0
-        for i in range(24): blit(R[6 + i][i % 3 if i > 2 else 0], x, 110, 3); x += R[6 + i][0].shape[1]
+        for i in range(24): blit(R[len(pl) + i][i % 3 if i > 2 else 0], x, 110, 3); x += R[len(pl) + i][0].shape[1]
         for j, r in enumerate(KERB_ROLL):
             x = 0
             for z in KERB_Z: im = kerb(z, r)[0]; blit(im[50:90], x - 110, 230 + j * 40, 2 + (j & 1)) if x else blit(im[50:90, 110:], 0, 230 + j * 40, 2); x += 130
@@ -511,7 +512,7 @@ def main():
         x = 0
         for hh in (56, 40, 28, 20, 14, 8): im = tree(hh)[0]; blit(im, x, 430, 1); x += im.shape[1] + 4
         blit(hill(1), x, 430, 1); blit(hill(2), x + 34, 430, 1); blit(cloud(), x + 70, 430, 1); blit(tach(), x + 140, 430, 0); blit(needle(20), x + 152, 442, 0); blit(course_map(track), x + 210, 430, 0)
-        blit(tA[:130, :310], 680, 0, 0); pv[500:640, 0:1024] = 20; blit(tB[60:200], 700, 500, 2); blit(road_plane()[100:200, 300:724], 0, 520, 0)
+        blit(tA[:130, :310], 680, 0, 0); pv[500:640, 0:1024] = 20;  blit(road_plane()[100:200, 300:724], 0, 520, 0)
         Image.fromarray(pv).resize((2048, 1280), 0).save(sys.argv[1])
 
 

@@ -444,7 +444,7 @@ def main():
     assert all(len(sheet.frames[i][2]) == 1 for i in fr['PATCH'])      # game.c relies on it
     scen = []                                            # [kind][height] -> frame of the best size
     for nm, big, asp, ht, mx in SCEN:
-        big = big(); px = [q for q in SCEN_PX if q <= mx]
+        big = big(); px = [q for q in SCEN_PX + [16, 20, 26, 33, 41, 52, 67] * (nm in ('TOWER', 'POLE')) if q <= mx]
         got = [bikes.add(shrink(big, max(2, round(q * asp)), q, PAL1), q * asp / 2, q) for q in px]
         scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(121)])
     f0 = len(bikes.frames); wt, ot, bt = [], [], []       # trackside.py

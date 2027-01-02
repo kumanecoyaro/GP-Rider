@@ -292,7 +292,7 @@ static inline u16 flip_of(u16 frame) { return ~frames[frame].p->tile & A_FLIP; }
 
 #define CAM_BACK 1346                           /* camera is 5.26 m behind the player */
 
-static u32 last_flip;                           /* vtimer then */
+static vu32 last_flip;                           /* vtimer then */
 #define VLINE (*(vu8*) 0xC00008)
 /* 30 fps have priority: is there just enough time left to finish this frame? */
 static u16 first_pic;                           /* the first picture is made with the screen off: no hurry, no limits */
@@ -513,18 +513,19 @@ static Kerb kb[40], *kb_end;
 
 /* not in the pool yet: load it, or take one that looks much the same - the next direction or the next size behind, never a larger one - or load it all the same */
 #ifndef CUT
-#define CUT 160
+#define CUT 154
 #endif
 #ifndef KLD
 #define KLD 3
 #define SLD 4
 #endif
 static u16 kerb_loads;
-static __attribute__((noinline)) Ent *kerb_get(const u16 *q, s16 x, s16 y, u16 set)
+static s16 kerb_turn;                           /* from the drawings for this roll to those for the last one, right hand side */
+static __attribute__((noinline)) Ent *kerb_get(const u16 *q, s16 x, s16 y, u16 set, u16 at)
 {
     Ent *e; u16 w;
     if (off_screen(&frames[*q], x, y)) return NULL;
-    if (kerb_loads && !out_of_time(40) && (e = pool_load(*q))) { kerb_loads--; return e; }
+    if (kerb_loads && !out_of_time(10) && (e = pool_load(*q))) { kerb_loads--; return e; }
 #define TRY(d_) if (q[d_] && (w = where[q[d_] - FR_STREAM])) return &ent[w - 1];
     u16 k = q - kerb_frame; while (k >= N_KERB * KERB_SETS) k -= N_KERB * KERB_SETS;
     if (k >= KERB_PAIR * KERB_SETS)
@@ -537,6 +538,10 @@ static __attribute__((noinline)) Ent *kerb_get(const u16 *q, s16 x, s16 y, u16 s
     }
     else if (k != (KERB_SIZES - 1) * KERB_SETS && k != (KERB_PAIR - 1) * KERB_SETS) TRY(KERB_SETS)
 #undef TRY
+    if (kerb_turn)
+    {   /* the roll has just changed: not all at once, those of a moment ago will do until their turn comes */
+        u16 o = q[at & A_FLIP ? -kerb_turn : kerb_turn]; if (o && (w = where[o - FR_STREAM])) return &ent[w - 1];
+    }
     if ((e = pool_must(*q))) return e;
     dbg_kerb++;
     return NULL;
@@ -548,7 +553,7 @@ static inline __attribute__((always_inline)) void kerb_put(const u16 *q, u16 set
 {
     u16 f = *q, w = where[f - FR_STREAM]; Ent *e; Kerb *k = kb_end;
     if (w) { e = &ent[(u16) (w - 1)]; e->stamp = tick; }
-    else if (!(e = kerb_get(q, x, y, set))) return;
+    else if (!(e = kerb_get(q, x, y, set, at))) return;
     else { f = e->frame; e->stamp = tick; }
     k->f = f; k->t = T_POOL + ((u16) e->page << 2); k->at = at; k->x = x; k->y = y; kb_end = k + 1;
 }
@@ -578,6 +583,7 @@ static __attribute__((noinline)) void pick_kerbs(void)
     u16 seg = cam_seg, z = row_z0 + (row_odd << 10), m = row_odd, have = 0xFFFF, end = 16500; s16 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     const u16 *kz = kerb_z + KERB_PAIR, *nz = kerb_near; Side l, r; Want *pl = wl, *pr = wr;
     u16 one = 0, lo = KERB_PAIR * (KERB_DIRS + KERB_UPS), fo = KERB_PAIR * KERB_SETS, o;       /* first drawing of the size, close by; the limits and drawings of the size further away */
+    static u16 was; if (was != roll_step) { if (!first_pic) kerb_turn = (s16) (was - roll_step) * (N_KERB * KERB_SETS); was = roll_step; }
     o = roll_step; r.tan = kerb_tan[o]; o *= N_KERB; r.lim = kerb_lim + o * (KERB_DIRS + KERB_UPS); r.frame = kerb_frame + o * KERB_SETS;
     o = N_WROLL - 1 - roll_step; l.tan = kerb_tan[o]; o *= N_KERB; l.lim = kerb_lim + o * (KERB_DIRS + KERB_UPS); l.frame = kerb_frame + o * KERB_SETS;
     r.flip = A_PAL(3); l.flip = A_PAL(3) | A_FLIP; kb_end = kb;
@@ -616,7 +622,22 @@ static __attribute__((noinline)) void pick_kerbs(void)
     kerb_side(&r, wr, pr); kerb_side(&l, wl, pl);
 }
 
-static void draw_kerbs(void) { Kerb *k = kb; for (; k < kb_end; k++) spr_add(k->f, k->t, k->x, k->y, k->at); }
+static __attribute__((noinline)) void draw_kerbs(void)
+{   /* spr_add() for small things of one or two sprites: each of them is looked at, not the whole */
+    Kerb *k = kb, *end = kb_end; u16 c = spr_count, *o = spr_ptr;
+    for (; k < end; k++)
+    {
+        const Frame *f = &frames[k->f]; const Piece *p = f->p; u16 n = f->n, a = (k->at ^ A_PRI) + k->t; s16 x = k->x + 128, y = k->y + 128;
+        do
+        {
+            s16 Y = y + p->dy, X = x + (a & A_FLIP ? p->dxf : p->dx); u16 v = a + p->tile, sz = p->size; p++;
+            if ((u16) (X - 97) >= 351 || (u16) (Y - 113) >= 223) continue;
+            if (Y <= 152) v &= 0x7FFF;
+            *o++ = Y; *o++ = sz | ++c; *o++ = v; *o++ = X;
+        } while (--n);
+    }
+    spr_count = c; spr_ptr = o;
+}
 
 /* After Burner II's ground, with the sea exchanged for asphalt: dozens of pieces of road surface (bare grain, same
    colours as the picture below, so they melt into it) rushing at the camera over the still road picture.  Each is one hardware sprite; nearest first, so the far ones give way. */
@@ -677,10 +698,10 @@ static __attribute__((noinline)) void draw_patches(s32 cam, u16 n, u16 rows)
 }
 
 
-static u16 rise;                                 /* distance to where things come into view: there they start from nothing */
+static u16 grow;                                 /* things come into view from nothing: 256 = all of their size */
 static __attribute__((noinline)) void put_object(u16 kind, s16 x, s16 y, u16 at)
 {
-    u16 h = (u16) (mulu16(at_sc, scen_h[kind]) >> 16); if (rise < 5120) h = mulu16(h, rise >> 5) / 160; if (h > scen_max[kind]) h = scen_max[kind];
+    u16 h = (u16) (mulu16(at_sc, scen_h[kind]) >> 16); if (grow < 256) h = mulu16(h, grow) >> 8; if (h > scen_max[kind]) h = scen_max[kind];
     const u16 *tab = scen_frame + kind * 121; u16 f = tab[h];
     if (off_screen(&frames[f], x, y)) return;
     Ent *b = pool_get(f); if (!b) b = pool_near(f, tab[0], f, 3); if (!b) b = pool_must(f);
@@ -733,7 +754,21 @@ static __attribute__((noinline)) void put_over(u16 kind, u16 z, u16 hid)
 }
 
 #define IS_TALL(what_) (((what_) >> 24) >= WALL_STAND || (u8) ((what_) >> 16) >= WALL_STAND)
+#define TOWER(k_) ((k_) && (((k_) & 7) == SC_TOWER + 1 || (k_) >> 3 == SC_TOWER + 1))      /* seen from further away, and alone: it has a longer way to grow */
+#define TOWER_END 35000
 #define CROWDED(p_) (IS_TALL((p_)[0]) || IS_TALL((p_)[1]))             /* stands have a drawing on every other segment only */
+/* segments from here to the next with a gantry, a tower, or something in front of a stand, and how many follow on without a gap */
+static u8 to_next[N_SEG];
+static __attribute__((noinline)) void find_specials(void)
+{
+    u16 i, d = 255, n = N_SEG * 2;
+    while (n--)
+    {
+        i = n >= N_SEG ? n - N_SEG : n; const u32 *p = trk_side + i; u32 what = *p;
+        if ((what & 0xFF00) || TOWER((u8) what) || ((u8) what && CROWDED(p))) d = 0; else if (d < 255) d++;
+        to_next[i] = d;
+    }
+}
 static __attribute__((noinline)) void put_singles(u32 what, u16 hid)      /* row_at() is where they are */
 {
     u16 k = (u8) what; s16 x, y;
@@ -755,13 +790,14 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
     if (z < 1500) { z += 2048; m += 2; sd++; }
     {   /* gantries, and lamps in front of the stands: first, so that they get their share of the crowded lines */
         u16 z1 = z, m1 = m; const u32 *s1 = sd;
-        for (; z1 < OVER_END; z1 += 2048, m1 += 2, s1++)
+        for (; z1 < TOWER_END; z1 += 2048, m1 += 2, s1++)
         {
-            if (s1 >= trk_side + N_SEG + 12) s1 -= N_SEG;
-            u32 what = *s1; if (!(u16) what || !((what & 0xFF00) || CROWDED(s1))) continue;
+            if (s1 >= trk_side + N_SEG) s1 -= N_SEG;
+            u16 skip = to_next[s1 - trk_side]; if (skip) { if (skip > (u16) (TOWER_END - z1) >> 11) break; z1 += skip << 11; m1 += skip * 2; s1 += skip; if (s1 >= trk_side + N_SEG) s1 -= N_SEG; }
+            u32 what = *s1; u8 k = what, far = TOWER(k);
             row_at(m1); u16 hid = road_hidden(z1) ? A_BEHIND : 0;
-            if (z1 < WALL_END) { rise = WALL_END - z1; put_singles(what, hid); row_at(m1); }
-            if ((u8) (what >> 8)) put_over((u8) (what >> 8) - 1, z1, hid);
+            if (k && (far || z1 < WALL_END)) { grow = far ? (u16) (TOWER_END - z1) >> 6 : (WALL_END - z1) >> 5; put_singles(what, hid); row_at(m1); }
+            if ((u8) (what >> 8) && z1 < OVER_END) put_over((u8) (what >> 8) - 1, z1, hid);
         }
     }
     for (; z < reach; z += 2048, m += 2, sd++)
@@ -828,7 +864,7 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
             if ((k = (u8) (what >> 16))) PANEL(r, +, -, 0)
         }
 #undef PANEL
-        if ((u8) what && !(what & 0xFF00) && !CROWDED(sd)) { at_x = cx; at_y = cy; at_sc = sc; rise = reach - z; put_singles(what, hid); }
+        if ((u8) what && !(what & 0xFF00) && !CROWDED(sd) && !TOWER((u8) what)) { at_x = cx; at_y = cy; at_sc = sc; grow = (u16) (reach - z) >> 5; put_singles(what, hid); }
     }
 }
 
@@ -937,15 +973,18 @@ static __attribute__((noinline)) void draw_player(void)
     spr_add(FR_PLAYER + (f << 1) + wave, T_PLAYER, 160, y, A_PAL(2) | fl);
 }
 
+static volatile u16 pending;                    /* a picture is waiting for its vblank */
+static inline void wait_flip(void) { while (pending); }
 static __attribute__((noinline)) void draw_scene(void)
 {
     s32 cam = wrap(ppos - CAM_BACK);
-    tile_budget = first_pic ? 60000 : 4300;
-    no_room = 255; no_room0 = 0;
     { s16 a = (roll_step << 5) - 80; if (roll < a - 5 || roll >= a + 37) { a = (roll + 80) >> 5; roll_step = a < 0 ? 0 : a >= N_WROLL ? N_WROLL - 1 : a; } }
-    pick_pose();
     road_setup(cam, px, roll, shake);
     road_raster();
+    wait_flip();                                    /* everything up to here may be done before the last picture is on the screen */
+    tile_budget = first_pic ? 60000 : 4300;
+    no_room = 255; no_room0 = 0;
+    pick_pose();
     spr_begin();
     rows_init(cam);
     draw_hud_sprites();
@@ -959,7 +998,7 @@ static __attribute__((noinline)) void draw_scene(void)
     dbg_s0 = spr_count;
     loads = first_pic ? 99 : SLD; spr_max = 77; draw_scenery(cam); spr_max = 80;        /* some places are for the horizon */
     dbg_s1 = spr_count;
-    if (spr_count >= 77 || out_of_time(CUT - 22)) { if (reach > 14000) reach -= 800; } else if (speed > 300 && spr_count < 71 && !out_of_time(CUT - 50) && reach < WALL_END) reach += 80;
+    if (spr_count >= 77 || out_of_time(CUT - 22)) { if (reach > 14000) reach -= 800; } else if (speed > 300 && spr_count < 71 && !out_of_time(CUT - 40) && reach < WALL_END) reach += 80;
     loads = first_pic ? 9 : 1; draw_far(cam);
     dbg_s2 = spr_count;
     /* the grain: what is left of the table, of the time and of the 320 pixels a line; one less does not show.  But standing still nothing may come and go: always the same few then */
@@ -996,10 +1035,9 @@ static void dma_flush(void)
 
 /* Sound driver calls wait for the Z80 with interrupts masked, for up to a dozen lines or more: fatal for the raster code.
  * So they are made from the V-int of the vblank in the middle of a game frame, the one without any transfers. */
-static volatile u16 snd_ok;
 void sound_vint(void)
 {
-    if (!snd_ok || !(req_song || req_smp[2] || req_smp[3])) return;
+    if (!(req_song || req_smp[2] || req_smp[3])) return;
     z80_int_passed();
     if (req_song) { XGM2_play(req_song); req_song = NULL; }
     if (req_smp[2]) { XGM2_playPCM(req_smp[2], req_len[2], SOUND_PCM_CH2); req_smp[2] = NULL; }
@@ -1008,6 +1046,11 @@ void sound_vint(void)
 
 /* Everything is queued while the picture is still being displayed: vblank is just long enough for the transfers. */
 static u16 queued;
+static void queue_text(void)
+{
+    u16 i; for (i = 0; win_dirty >> i; i++) if (win_dirty & (1 << i)) DMA_queueDmaFast(DMA_VRAM, win[i], VR_WINDOW + i * 128, 40, 2);
+    win_dirty = 0;
+}
 static __attribute__((noinline)) void prepare(void)
 {
     u16 i;
@@ -1015,22 +1058,46 @@ static __attribute__((noinline)) void prepare(void)
     for (i = 0; i < 16; i++) line0[i] = game_pal[i];
     DMA_queueDmaFast(DMA_CRAM, line0, 0, 16, 2);
     raster_queue();
-    for (i = 0; win_dirty >> i; i++) if (win_dirty & (1 << i)) DMA_queueDmaFast(DMA_VRAM, win[i], VR_WINDOW + i * 128, 40, 2);
-    win_dirty = 0;
+    queue_text();
     if (bar_dirty) { DMA_queueDmaFast(DMA_VRAM, bar[0], VR_PLANE_A + 30 * 256, 40, 2); DMA_queueDmaFast(DMA_VRAM, bar[1], VR_PLANE_A + 31 * 256, 40, 2); bar_dirty = 0; }
     queued = 1;
 }
 
+static u16 told;                                /* the Z80 knows that there will be transfers */
+static void text_only(void) { queue_text(); VDP_waitVSync(); dma_flush(); *((vu16*) VDP_CTRL_PORT) = 0x8F00; *((vu32*) VDP_CTRL_PORT) = 0x40000010; }        /* pause */
 /* called at the very start of vblank */
 static __attribute__((noinline)) void commit(void)
 {
     if (!queued) prepare();
     queued = 0;
     raster_flip();
+    { u8 v; do v = VLINE; while (v >= 222 && v < 226); }        /* the Z80 must have taken its interrupt, or the music loses a step */
+    if (!told) z80_keep_off(1);
     dma_flush();
     z80_int_passed(); z80_keep_off(0);
     *((vu16*) VDP_CTRL_PORT) = 0x8F00; *((vu32*) VDP_CTRL_PORT) = 0x40000010;      /* park the port on VSRAM */
     JOY_update();                                               /* SGDK only polls from SYS_doVBlankProcess() */
+}
+
+/* The picture changes in the V-int, on the 2nd vblank after the last change (30 fps), or the next one after that.  So the main program need
+ * not wait for it, but goes on with the road of the next picture: what one has left over helps the next. */
+u16 dbg_frames, dbg_late;                       /* frame counters for debugging */
+u16 flip_vint(void)
+{
+    u16 t; if (!pending || (t = vtimer - last_flip) < 2) return 0;
+    commit();
+    if (t > 2) dbg_late++;
+    dbg_frames++; last_flip = vtimer; pending = 0;
+    return 1;
+}
+static void hand_over(void)
+{
+    u8 v;
+    while (vtimer - last_flip < 1);
+    /* not too early, the Z80 has to live on what it has got until after the transfers.  At the very end commit() has to do it */
+    do v = VLINE; while ((v < 130 || v >= 228) && vtimer - last_flip < 2);
+    if (v < 212 || v >= 228) { z80_keep_off(1); told = 1; } else told = 0;
+    pending = 1;
 }
 
 /* ------------------------------------------------------------- set up */
@@ -1045,14 +1112,13 @@ void video_common(void)
     VDP_setBackgroundColor(1);
 }
 
-u16 dbg_frames, dbg_late;                       /* frame counters for debugging */
 __attribute__((externally_visible)) volatile u16 dbg_auto;      /* poked by the test script */
 static u16 demo;
 
 void race_run(u16 manual)
 {
     demo = manual == 2; manual_box = manual == 1;
-    raster_init(); patches_init(); pool_init(); road_reset(); reset_race(); hud_init(); hud_update();
+    raster_init(); find_specials(); patches_init(); pool_init(); road_reset(); reset_race(); hud_init(); hud_update();
     PAL_setColors(0, palette_black, 64, CPU);
     video_common();
     VDP_loadTileData((u32*) plane_tiles, T_PLANE, N_PLANE_TILES, DMA);
@@ -1102,9 +1168,10 @@ void race_run(u16 manual)
         }
         if (state == ST_RACE && PUSHED(BUTTON_START))
         {   /* pause */
-            engine_off(); XGM2_pause(); put16(16, 5, "PAUSE", CH16W, TI_FONT16W);
-            do { VDP_waitVSync(); commit(); pad_old = pad; pad = JOY_readJoypad(JOY_1); } while (!PUSHED(BUTTON_START));
-            put16(16, 5, "     ", CH16W, TI_FONT16W); XGM2_resume(); last_flip = vtimer;
+            wait_flip(); engine_off(); XGM2_pause(); put16(16, 5, "PAUSE", CH16W, TI_FONT16W);
+            text_only();
+            do { VDP_waitVSync(); pad_old = pad; pad = JOY_readJoypad(JOY_1); } while (!PUSHED(BUTTON_START));
+            put16(16, 5, "     ", CH16W, TI_FONT16W); XGM2_resume();
         }
         move_player();
         move_rivals();
@@ -1113,23 +1180,10 @@ void race_run(u16 manual)
         if (state == ST_OVER && st_timer == 2) put16(16, 5, "TIME UP", CH16W, TI_FONT16W);
         draw_scene();
 
-        /* 30 fps lock: flip on the 2nd vblank after the previous flip */
-        dbg_frames++;
-        if (vtimer - last_flip >= 2) dbg_late++;
         prepare();
-        while (vtimer - last_flip < 1);
-        snd_ok = 0;                                     /* the next vblank is for the transfers */
-        u16 off = 0;
-        do
-        {
-            u32 t = vtimer;
-            while (vtimer == t) if (!off && VLINE >= 212 && VLINE < 222 && t + 1 - last_flip >= 2) { z80_keep_off(1); off = 1; }
-        } while (vtimer - last_flip < 2);
-        last_flip = vtimer;
-        commit();
-        snd_ok = 1;
+        hand_over();
         if ((state == ST_GOAL && (st_timer > 300 || (st_timer > 90 && PUSHED(BUTTON_START)))) || (state == ST_OVER && st_timer > 150)) break;
     }
-    raster_stop(); snd_ok = 0; engine_off(); XGM2_stop();
+    wait_flip(); raster_stop(); engine_off(); XGM2_stop();
     VDP_setVerticalScroll(BG_A, 0); VDP_setWindowVPos(FALSE, 0);
 }

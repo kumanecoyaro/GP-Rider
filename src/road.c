@@ -5,7 +5,6 @@
 #define GRID 31                                         /* 8 m steps -> 248 m */
 #define NS   11
 #define HP(z) (s16) (HALF_W * 65536.0 / (z) / 8192)
-static const s16 half_px[NS] = { HP(4.6), HP(7.0), HP(11.0), HP(17.0), HP(25.0), HP(36.0), HP(52.0), HP(75.0), HP(110.0), HP(160.0), HP(235.0) };    /* half the road, 1/8 px */
 static s16 samp_y[NS]; s16 road_crest[NS + 1];     /* height of the road on the screen; the highest point so far, 1/8 px */
 __attribute__((externally_visible, used)) s16 at_up;     /* road_at(): the same for that distance */
 const u8 road_near[32] = { 0, 2, 3, 4, 5, 6, 6, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11 };        /* samples up to z >> 11 */
@@ -15,7 +14,7 @@ static s16 pitch; static u16 pitch_ok;           /* camera pitch, slope * 8 */
 #define PITCH_DOWN 540                          /* the horizon must not go up behind the score */
 u16 cam_seg;
 __attribute__((externally_visible, used)) s16 gx[GRID + 1], gy[GRID + 1];       /* 1/32 m */
-static s16 cam_x; __attribute__((externally_visible, used)) s16 pivot_x;
+__attribute__((externally_visible, used)) s16 cam_x; __attribute__((externally_visible, used)) s16 pivot_x;
 static s16 lx[224], rx[224];
 __attribute__((externally_visible, used)) s16 at_x, at_y, at_sc, at_hy, at_camx;   /* road_at() state, 1/8 px */
 
@@ -24,15 +23,25 @@ __attribute__((externally_visible, used)) s16 at_x, at_y, at_sc, at_hy, at_camx;
 #define SM(z) { (u16) ((z) / 8), (u16) (((z) / 8 - (int) ((z) / 8)) * 256), (s16) (65536.0 / (z)) }
 static const struct { u16 k, f; s16 sc; } samp[NS] = {
     SM(4.6), SM(7.0), SM(11.0), SM(17.0), SM(25.0), SM(36.0), SM(52.0), SM(75.0), SM(110.0), SM(160.0), SM(235.0) };
+#define PJ(z) { (s16) ((z) / 8) * 2, (s16) (((z) / 8 - (int) ((z) / 8)) * 256), (s16) (65536.0 / (z)), HP(z) }
+static const struct { s16 k, f, sc, half; } proj[NS] = {        /* the same with half the road, 1/8 px */
+    PJ(4.6), PJ(7.0), PJ(11.0), PJ(17.0), PJ(25.0), PJ(36.0), PJ(52.0), PJ(75.0), PJ(110.0), PJ(160.0), PJ(235.0) };
 
 __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
 {
-    u16 seg = (u16) (pos >> 11), f = ((u16) pos >> 3) & 255, k;
+    u16 seg = (u16) (pos >> 11), f = ((u16) pos >> 3) & 255;
 
     cam_seg = seg; cam_x = camx;
     r_sin = roll * ROLL_TAN;                            /* tan, 2.14: 64 -> 23.6 deg */
     pivot_x = 160 * 8 - sh14(mul16(GROUND_DY * 8, r_sin));
 
+    s16 p;
+    {   /* camera pitch, see below */
+        const s16 *ps = trk_slope + seg; s16 want = ps[0] + (s16) (mul16(ps[1] - ps[0], f) >> 8);
+        if (!pitch_ok) { pitch = want << 3; pitch_ok = 1; }
+        pitch += ((want << 3) - pitch) >> 3;
+        p = pitch >> 3; if (p < -PITCH_DOWN) p = -PITCH_DOWN;
+    }
     /* x'' = curvature, y' = slope, both interpolated between segments */
     {
         const s16 *pc = trk_curve + seg, *ps = trk_slope + seg; s16 *ox = gx, *oy = gy;
@@ -48,21 +57,17 @@ __attribute__((noinline)) void road_setup(s32 pos, s16 camx, s16 roll, s16 bump)
             "3: add.w %[c],%[t]\n ext.l %[t]\n add.l %[t],%[dx]\n add.l %[dx],%[x]\n move.w (%[pc])+,%[c]\n"
             "   move.w (%[ps]),%[t]\n sub.w %[s],%[t]\n beq.s 4f\n"
             "   muls.w %[f],%[t]\n asr.l #8,%[t]\n"
-            "4: add.w %[s],%[t]\n ext.l %[t]\n add.l %[t],%[y]\n move.w (%[ps])+,%[s]\n"
+            "4: add.w %[s],%[t]\n sub.w %[p],%[t]\n ext.l %[t]\n add.l %[t],%[y]\n move.w (%[ps])+,%[s]\n"
             "   dbra %[n],1b"
             : [x] "+d" (x), [y] "+a" (y), [dx] "+d" (dx), [c] "+d" (c), [s] "+a" (sl), [n] "+d" (n), [t] "=&d" (t), [u] "=&d" (u),
               [ox] "+a" (ox), [oy] "+a" (oy), [pc] "+a" (pc), [ps] "+a" (ps)
-            : [f] "d" (f) : "cc", "memory");
+            : [f] "d" (f), [p] "r" (p) : "cc", "memory");
     }
     /* The camera pitches with the machine: it looks along the road it is standing on, a moment late.  So a climb ends in
      * a crest with nothing but sky behind it, from the top of a hill the road drops out of sight, and going down
      * it lies open far ahead.  The horizon is where it is in the world: low while climbing, high going down. */
     {
-        const s16 *ps = trk_slope + seg; s16 want = ps[0] + (s16) (mul16(ps[1] - ps[0], f) >> 8), g = 0, *oy = gy + 1, top, i;
-        if (!pitch_ok) { pitch = want << 3; pitch_ok = 1; }
-        pitch += ((want << 3) - pitch) >> 3;
-        s16 p = pitch >> 3; if (p < -PITCH_DOWN) p = -PITCH_DOWN;
-        for (k = GRID; k; k--) { g += p; *oy++ -= g >> 4; }
+        s16 top, i;
         road_hy = HORIZON + bump; world_hy = road_hy + (p >> 4);
         top = 32000; road_crest[0] = top;
         for (i = 0; i < NS; i++)
@@ -176,22 +181,26 @@ static __attribute__((noinline)) void beside(const s16 *px, const s16 *py, s16 k
 #define FOLD(t_) { s16 l_ = (t_) >> 3; plain = 0; if (l_ < road_low) road_low = l_; }
 __attribute__((noinline)) void road_raster(void)
 {
-    s16 ax[NS], ay[NS], bx[NS], by[NS]; u16 i; s16 y;
+    s16 P[4][NS], *const ax = P[0], *const ay = P[1], *const bx = P[2], *const by = P[3]; u16 i; s16 y;      /* the offsets are known below */
     s16 hy = road_hy << 3, far;
 
-    for (i = 0; i < NS; i++)
-    {
-        u16 k = samp[i].k, f = samp[i].f; s16 sc = samp[i].sc;
-        s16 cx = gx[k] + (s16) (mul16(gx[k + 1] - gx[k], f) >> 8);
-        s32 X = mul16(cx, sc) >> 10;
-        s16 Y = samp_y[i];
-        if (X > 8000) X = 8000; else if (X < -8000) X = -8000;
-        s16 cxp, cyp, L, d;
-        X -= sh13(mul16(cam_x, sc));
-        rotate((s16) X, Y, &cxp, &cyp);
-        cyp += hy;
-        L = half_px[i]; d = sh14(mul16(L, r_sin));
-        ax[i] = cxp - L; ay[i] = cyp + d; bx[i] = cxp + L; by[i] = cyp - d;
+    {   /* both edges at each distance: as road_at(), all in registers */
+        const s16 *q = &proj[0].k, *py = samp_y, *g = gx; s16 *o = P[0]; i = NS - 1;
+        asm volatile (
+            "1: move.w (%[q])+,%%d0\n move.w 0(%[g],%%d0.w),%%d1\n move.w 2(%[g],%%d0.w),%%d2\n sub.w %%d1,%%d2\n"
+            "   muls.w (%[q])+,%%d2\n asr.l #8,%%d2\n add.w %%d2,%%d1\n"                         /* centre of the road there */
+            "   move.w (%[q])+,%%d3\n muls.w %%d3,%%d1\n"
+            "   cmp.l #8192000,%%d1\n ble.s 2f\n move.l #8192000,%%d1\n"
+            "2: cmp.l #-8192000,%%d1\n bge.s 3f\n move.l #-8192000,%%d1\n"
+            "3: lsl.l #6,%%d1\n swap %%d1\n"
+            "   muls.w cam_x,%%d3\n lsl.l #3,%%d3\n swap %%d3\n sub.w %%d3,%%d1\n"               /* X */
+            "   move.w (%[py])+,%%d2\n move.w %%d2,%%d0\n muls.w %[r],%%d0\n lsl.l #2,%%d0\n swap %%d0\n add.w %%d1,%%d0\n add.w %[pv],%%d0\n"
+            "   muls.w %[r],%%d1\n lsl.l #2,%%d1\n swap %%d1\n sub.w %%d1,%%d2\n add.w %[hy],%%d2\n"
+            "   move.w (%[q])+,%%d3\n move.w %%d0,%%d1\n sub.w %%d3,%%d0\n add.w %%d3,%%d1\n move.w %%d1,44(%[o])\n"
+            "   muls.w %[r],%%d3\n lsl.l #2,%%d3\n swap %%d3\n move.w %%d2,%%d1\n add.w %%d3,%%d2\n sub.w %%d3,%%d1\n"
+            "   move.w %%d2,22(%[o])\n move.w %%d1,66(%[o])\n move.w %%d0,(%[o])+\n dbra %[n],1b"
+            : [q] "+a" (q), [py] "+a" (py), [o] "+a" (o), [n] "+d" (i)
+            : [g] "a" (g), [r] "d" (r_sin), [pv] "r" (pivot_x), [hy] "r" (hy) : "d0", "d1", "d2", "d3", "cc", "memory");
     }
     {
         u32 *p = (u32*) (lx + TOP_LINE), *q = (u32*) (rx + TOP_LINE); s16 m = samp_y[0], run = 0, q0, plain = 1;

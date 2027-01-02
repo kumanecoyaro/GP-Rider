@@ -20,7 +20,7 @@ extern const u16 game_pal[64], title_pal[64];
 #define FR_DOT 38
 #define FR_LAMP 40
 #define FR_STREAM 43                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */
-#define N_STREAM 2565
+#define N_STREAM 2579
 extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */
 #define SC_TREE 0
 #define SC_POLE 1

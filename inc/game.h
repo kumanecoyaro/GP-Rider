@@ -45,7 +45,7 @@ static inline s16 sh13(s32 v) { asm ("add.l %0,%0\n add.l %0,%0\n add.l %0,%0\n 
 void raster_init(void);
 void raster_start(void);                /* enable H-ints  */
 void raster_stop(void);
-void raster_queue(void);
+void raster_queue(void);                /* what has been written is to be shown next; go on with other tables */
 void raster_flip(void);                 /* in vblank: show the tables built last */
 extern s16 *hsa_tab, *hsb_tab;          /* 224 lines each, being built */
 extern s16 *vs_tab;                     /* one word per line from TOP_LINE */
@@ -107,6 +107,7 @@ u16  title_run(void);                   /* -> 1 when MANUAL was picked */
 void race_run(u16 manual);
 void video_common(void);
 void z80_int_passed(void);              /* wait until the Z80 has taken its interrupt */
+u16 flip_vint(void);
 void sound_vint(void);                  /* from the V-int */
 
 /* ---- engine sound (PSG, driven by the 68000 next to XGM2) --------------- */

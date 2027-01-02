@@ -813,6 +813,7 @@ static __attribute__((noinline)) void draw_hud_sprites(void)
     spr_add(FR_MAP, T_SHEET, 250, 60, 0);
 }
 
+#define WAVE 1                                  /* frames between the two pictures of the player: hair and tyre */
 #define POSE_STEP (63 / (N_POSE - 1))
 static u16 pose;
 static void pick_pose(void)                      /* before anything else is streamed: this one cannot wait */
@@ -838,8 +839,8 @@ static __attribute__((noinline)) void draw_player(void)
     }
     else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
     else if (f == N_POSE - 1 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
-    static u8 wave, wave_t;                         /* her hair in the wind: another picture every 2 frames */
-    if (speed > 300 && ++wave_t >= 2) { wave_t = 0; wave ^= 1; }
+    static u8 wave, wave_t;                         /* her hair in the wind: another picture every WAVE frames */
+    if (speed > 300 && ++wave_t >= WAVE) { wave_t = 0; wave ^= 1; }
     if (f == N_POSE) fl = wave = 0;
     if (!f && state != ST_CRASH) fl = 0;            /* upright there is one drawing only: flipping it would throw the hair across */
     spr_add(FR_PLAYER + (f << 1) + wave, T_PLAYER, 160, y, A_PAL(2) | fl);

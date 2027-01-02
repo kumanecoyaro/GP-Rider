@@ -68,6 +68,7 @@ class Sheet:
                 if w == 8 or k < best[x][0]: best[x] = (k, (w, l))
         cols = []; x = 0
         while x < n_: w, l = best[x][1]; cols += l or []; x += w
+        seen = {}                                           # the same thing twice (posts, beams): stored once
         for py, px, w in min((grid, cols), key=cost):
                 q = c[py:py + 32, px:px + w]
                 if not q.any(): continue
@@ -75,7 +76,9 @@ class Sheet:
                 a, b = yy.min() // 8 * 8, xx.min() // 8 * 8
                 e, f = (yy.max() // 8 + 1) * 8, (xx.max() // 8 + 1) * 8
                 q = q[a:e, b:f]; t = pack(q)
-                pcs.append((px + b + x0 - ax, py + a + y0 - ay, q.shape[1] // 8, q.shape[0] // 8, len(s.tiles) - first))
+                at = seen.setdefault((q.shape, q.tobytes()), len(s.tiles) - first)
+                pcs.append((px + b + x0 - ax, py + a + y0 - ay, q.shape[1] // 8, q.shape[0] // 8, at))
+                if at != len(s.tiles) - first: continue
                 for tx in range(t.shape[1]):
                     for ty in range(t.shape[0]): s.tiles.append(t[ty, tx].tobytes())
         s.frames.append((first, len(s.tiles) - first, pcs)); return len(s.frames) - 1
@@ -182,10 +185,10 @@ def shrink(big, w, h, pal):
     return o
 
 
-SCEN_PX = [6, 9, 13, 18, 25, 35, 48, 66, 90, 120]          # a few sizes are enough: it is the moving that counts
+SCEN_PX = [6, 10, 17, 28, 46, 76]          # a few sizes are enough: it is the moving that counts
 #        name     drawing             width / height, real height (m), largest size
-SCEN = [('TREE', lambda: tree(160)[0], .8, 6.0, 80), ('POLE', lambda: T.pole(160), .2, 8.5, 120), ('HUT', T.hut, 56 / 48, 2.8, 55),
-        ('TOWER', T.tower, .3, 13.0, 120), ('MARKER', T.marker, 60 / 72, 1.9, 40)]
+SCEN = [('TREE', lambda: tree(160)[0], .8, 6.0, 46), ('POLE', lambda: T.pole(160), .2, 8.5, 76), ('HUT', T.hut, 56 / 48, 2.8, 28),
+        ('TOWER', T.tower, .3, 13.0, 76), ('MARKER', T.marker, 60 / 72, 1.9, 28)]
 
 
 def hill(seed):
@@ -398,7 +401,7 @@ def title():
 
 def main():
     track = json.load(open(ROOT + '/tools/track.json')); hdr = []; sheet = Sheet(); fr = {}
-    WJ = [(n, s_, j) for n in range(len(T.WALLS)) for j in range(len(T.ROLLS)) for s_ in range(len(T.Z0))]
+    WJ = [(n, s_, j) for n in range(len(T.WALLS)) for j in range(len(T.SLOPES)) for s_ in range(len(T.Z0))]
     OJ = [(k, i, d_) for k in range(len(T.OVER)) for d_ in T.ROLLS for i in range(len(T.OVER_Z))]
     BJ = [(k, z, d_) for k in range(len(T.OVER) + 1) for d_ in T.ROLLS for z in T.BRIDGE_Z]; nw, no = len(WJ), len(OJ)
     with Pool(4) as p:
@@ -443,7 +446,11 @@ def main():
         got = [bikes.add(shrink(big, max(2, round(q * asp)), q, PAL1), q * asp / 2, q) for q in px]
         scen.append([got[min(range(len(px)), key=lambda i: abs(px[i] - q))] for q in range(121)])
     f0 = len(bikes.frames); wt, ot, bt = [], [], []       # trackside.py
-    for o in side[:nw]: wt.append(0 if o is None else bikes.add(*o))
+    memo = {}
+    for (n, s_, j), o in zip(WJ, side[:nw]):
+        k = (n, T.size(n, s_), j)
+        if k not in memo: memo[k] = bikes.add(*o)
+        wt.append(memo[k])
     big = [(T.WALLS[q[0]][0], q[1], q[2], bikes.frames[f][1], len(bikes.frames[f][2])) for q, f in zip(WJ, wt) if bikes.frames[f][1] > 133]; assert not big, big      # more than one frame may fetch
     for o in side[nw:nw + no]: ot.append(bikes.add(*o))
     for o in side[nw + no:]: bt.append(bikes.add(*o))
@@ -452,9 +459,14 @@ def main():
     fr['HILL'] = [sheet.add(hill(s), 16, 16) for s in (1, 2)]
     fr['CLOUD'] = [sheet.add(cloud(0), 28, 24), sheet.add(cloud(1), 20, 4)]
     fr['CHECK'] = [sheet.add(checker(w), w / 2, max(2, w // 6)) for w in (32, 20, 12, 8)]
+    fr['CHECK'].append(sheet.add(np.tile(np.kron(np.array([[1, 6], [6, 1]], np.uint8), np.ones((2, 4), np.uint8)), (1, 4)), 16, 3))          # far away: eight in one
     fr['SMOKE'] = [sheet.add(smoke(n), [5, 8, 12][n], [5, 8, 12][n]) for n in range(3)]
     fr['TACH'] = [sheet.add(tach(), 0, 0)]
-    fr['MAP'] = [sheet.add(course_map(track), 0, 0)]
+    # the map is there on every line it covers: as narrow as can be, in bands
+    m = course_map(track); bands = []; first = len(sheet.tiles); keep = sheet.PER_SPRITE; sheet.PER_SPRITE = 1
+    for y in range(0, m.shape[0], 16):
+        if m[y:y + 16].any(): b = np.zeros_like(m); b[y:y + 16] = m[y:y + 16]; sheet.add(b, 0, 0); f, c, q = sheet.frames.pop(); bands += [p[:4] + (p[4] + f - first,) for p in q]
+    sheet.PER_SPRITE = keep; sheet.frames.append((first, len(sheet.tiles) - first, bands)); fr['MAP'] = [len(sheet.frames) - 1]; print('map', len(bands), 'sprites')
     dot = np.zeros((8, 8), np.uint8); dot[0:5, 0:5] = 1; dot[1:4, 1:4] = 10; fr['DOT'] = [sheet.add(dot, 2, 2)]
     dot = np.zeros((8, 8), np.uint8); dot[0:4, 0:4] = 1; dot[1:3, 1:3] = 8; fr['DOT'].append(sheet.add(dot, 2, 2))
     lamp = Image.new('L', (24, 24), 0); d = ImageDraw.Draw(lamp); d.rectangle([0, 0, 23, 23], fill=1); d.ellipse([3, 3, 20, 20], fill=13)
@@ -510,18 +522,17 @@ def main():
     nb = len(sheet.frames); tab = lambda n, dim, v: ['const %s%s = {' % (n, dim)] + ['  ' + ', '.join(map(str, v[i:i + 24])) + ',' for i in range(0, len(v), 24)] + ['};', '']
     nr, ns = len(T.ROLLS), len(T.Z0); fx = lambda v: [x + nb if x else 0 for x in v]
     c += tab('u16 scen_frame', '[%d]' % (len(SCEN) * 121), [x + nb for row in scen for x in row]) + tab('u16 scen_h', '[]', [round(q[3] * 256) for q in SCEN]) + tab('u8 scen_max', '[]', [q[4] for q in SCEN])
-    c += tab('u16 wall_frame', '[%d]' % len(wt), fx(wt)) + tab('u8 wall_pal', '[]', [q[4] for q in T.WALLS]) + tab('u16 wall_lat', '[]', [round(q[2] * 256) for q in T.WALLS])
-    c += tab('u8 wall_alt', '[]', T.ALT)
+    c += tab('u16 wall_frame', '[%d]' % len(wt), fx(wt)) + tab('u8 wall_pal', '[]', [q[4] for q in T.WALLS]) + tab('u16 wall_lat', '[]', [round(q[2] * 256) for q in T.WALLS]) + tab('s16 wall_slim', '[]', [round(32 * (a_ + b_)) for a_, b_ in zip(T.SLOPES, T.SLOPES[1:])] + [32767]) + tab('u8 wall_len', '[]', [T.length(n, i) for n in range(len(T.WALLS)) for i in range(len(T.Z0))])
     lim = lambda z: [round(256 * (a_ * b_) ** .5) for a_, b_ in zip(z, z[1:])] + [65535]
     c += tab('u16 wall_z', '[]', lim(T.Z0)) + tab('u16 over_z', '[]', lim(T.OVER_Z)) + tab('u16 bridge_z', '[]', lim(T.BRIDGE_Z))
-    c += tab('u16 over_frame', '[%d]' % len(ot), fx(ot)) + tab('u16 bridge_frame', '[%d]' % len(bt), fx(bt)) + tab('u16 kerb_frame', '[]', fx(kt)) + tab('u16 kerb_z', '[]', lim([q[0] for q in T.KERB if q[1] == 'w'])[:-1] + [0] + lim([q[0] for q in T.KERB if q[1] == 'rw']) + lim([q[0] for q in T.KERB if q[1] == 'rwrw']))
+    c += tab('u16 over_frame', '[%d]' % len(ot), fx(ot)) + tab('u16 bridge_frame', '[%d]' % len(bt), fx(bt)) + tab('u16 kerb_frame', '[]', fx(kt)) + tab('u16 kerb_z', '[]', T.KERB_Z + lim([q[0] for q in T.KERB if q[1] == 'rw']) + lim([q[0] for q in T.KERB if q[1] == 'rwrw']))
     kw = lambda i, k: max(-999, round(T.kerb_w(i, k)))
     c += tab('s16 kerb_lim', '[]', [(kw(i, k) + kw(i, k + 1)) // 2 if k < 4 else 9999 for i in range(len(T.KERB)) for k in range(5)]) + tab('u16 wheel_frame', '[]', fx(wheel))
     h += ['#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */' % nb, '#define N_STREAM %d' % len(bikes.frames),
           'extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */'] + ['#define SC_%s %d' % (q[0], i) for i, q in enumerate(SCEN)]
-    h += ['extern const u16 wall_frame[];            /* [kind][roll][size] */', 'extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_alt[];',
+    h += ['extern const u16 wall_frame[];            /* [kind][slope][size] */', 'extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_len[]; extern const s16 wall_slim[];',
           'extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];',
-          '#define N_WROLL %d' % nr, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(q[1] == 'w' for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSIZE %d' % ns, '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
+          '#define N_WROLL %d' % nr, '#define N_SLOPE %d' % len(T.SLOPES), '#define N_WLOW %d' % T.N_LOW, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(len(q[1]) == 1 for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSIZE %d' % ns, '#define WALL_ODD %d                  /* 1/256 m: low walls 16 m long from here on */' % lim(T.Z0)[T.FAR_LOW - 1], '#define WALL_STAND %d' % (T.STAND + 1), '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
     zz = [1346 * top / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
     c += ['const u16 rival_z[N_RIVAL_SIZE] = { ' + ', '.join('%d' % z_ for z_ in zz) + ', 65535 };', '']
     h += ['#define N_RIVAL_SIZE %d' % len(rv_px), 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']

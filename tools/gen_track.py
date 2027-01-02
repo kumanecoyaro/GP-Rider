@@ -73,7 +73,7 @@ import trackside as T
 def panel(k, i):
     k = int(k)
     if k > 100: return 1 + T.ENDS[k - 101]
-    return 0 if not k or (i & 1 and k > 5) else 1 + (T.ALT[k - 1] if (i & 1 if k <= 5 else i & 2) else k - 1)
+    return 0 if not k or (i & 1 and k > T.N_LOW) else 1 + (T.ALT[k - 1] if i & 2 else k - 1)
 for q in (L, Rr): q[[i for i in range(0, N, 2) if q[i] - 1 in T.ENDS and q[i - 2] != q[i]]] += 100
 side4 = [panel(L[i % N], i % N) << 24 | panel(Rr[i % N], i % N) << 16 | int(over[i % N]) << 8 | int(obj[i % N]) for i in range(N + 16)]
 L %= 100; Rr %= 100

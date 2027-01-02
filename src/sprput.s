@@ -21,7 +21,7 @@ spr_put:
     cmp.w   #16,%d4
     ble     9f
     move.w  spr_count,%d3
-    cmp.w   #80,%d3
+    cmp.w   spr_max,%d3
     bcc     9f
     move.l  spr_ptr,%a1
     move.w  8(%a0),%d5

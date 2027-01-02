@@ -16,7 +16,7 @@
 #define T_SHEET     (T_FONT + N_FONT_TILES)
 #define T_PLAYER    (T_SHEET + N_SHEET_TILES)
 #define T_NEEDLE    (T_PLAYER + PLAYER_TILES)
-#define RIVAL_SLOTS 4                   /* rivals drawn at once */
+#define RIVAL_SLOTS 11                  /* rivals drawn at once: all of them */
 #define T_POOL      (T_NEEDLE + NEEDLE_TILES)       /* rivals and roadside objects: all that is left */
 _Static_assert(T_POOL + 336 <= (VR_WINDOW / 32), "VRAM overflow");
 
@@ -27,7 +27,7 @@ _Static_assert(T_POOL + 336 <= (VR_WINDOW / 32), "VRAM overflow");
 #define GROUND_DY   112                 /* player's tyre is this far below the horizon */
 #define CAM_H       589                 /* 2.3 m in 1/256 m */
 #define HALF_W      2176                /* 8.5 m in 1/256 m */
-#define KERB_X      1766                /* 6.9 m: the kerbs stand on the asphalt, from here to its edge */
+#define KERB_X      1856                /* 7.25 m: the kerbs stand on the asphalt, from here to its edge */
 #define TRACK_LEN   ((s32) N_SEG * 2048)        /* 1/256 m */
 #define ROLL_MAX    64
 #define ROLL_TAN    112                 /* camera roll per step of lean, tan 2.14: 64 steps = 23.6 degrees */

@@ -7,36 +7,40 @@ typedef struct { s16 dy; u16 size, tile; s16 dx, dxf; } Piece;   /* SAT order; s
 typedef struct { const Piece *p; u16 first, count, n; s16 r, up, dn; } Frame;   /* 16 bytes; r/up/dn = extent for culling */
 extern const Frame frames[];
 extern const u16 game_pal[64], title_pal[64];
-#define FR_PLAYER 42
-#define FR_RIVAL 50
-#define FR_NEEDLE 140
+#define FR_PLAYER 43
+#define FR_RIVAL 51
+#define FR_NEEDLE 141
 #define FR_PATCH 0
 #define FR_HILL 24
 #define FR_CLOUD 26
 #define FR_CHECK 28
-#define FR_SMOKE 32
-#define FR_TACH 35
-#define FR_MAP 36
-#define FR_DOT 37
-#define FR_LAMP 39
-#define FR_STREAM 42                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */
-#define N_STREAM 1605
+#define FR_SMOKE 33
+#define FR_TACH 36
+#define FR_MAP 37
+#define FR_DOT 38
+#define FR_LAMP 40
+#define FR_STREAM 43                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */
+#define N_STREAM 1021
 extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */
 #define SC_TREE 0
 #define SC_POLE 1
 #define SC_HUT 2
 #define SC_TOWER 3
 #define SC_MARKER 4
-extern const u16 wall_frame[];            /* [kind][roll][size] */
-extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_alt[];
+extern const u16 wall_frame[];            /* [kind][slope][size] */
+extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_len[]; extern const s16 wall_slim[];
 extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];
 #define N_WROLL 5
-#define N_KERB 14
-#define KERB_PAIR 3
-#define KERB_FAR 8
-#define N_WSIZE 8
-#define N_OVERZ 9
-#define N_BRIDGEZ 10
+#define N_SLOPE 7
+#define N_WLOW 5
+#define N_KERB 9
+#define KERB_PAIR 2
+#define KERB_FAR 5
+#define N_WSIZE 4
+#define WALL_ODD 10677                  /* 1/256 m: low walls 16 m long from here on */
+#define WALL_STAND 11
+#define N_OVERZ 6
+#define N_BRIDGEZ 8
 #define N_OVER 4
 #define N_RIVAL_SIZE 10
 extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */
@@ -61,7 +65,7 @@ extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each siz
 #define N_POSE 8                          /* drawings of the player from upright to full lean */
 #define N_PLANE_TILES 107
 #define N_FONT_TILES 182
-#define N_SHEET_TILES 349
+#define N_SHEET_TILES 347
 #define N_TITLE_TILES 1190
 #define PLAYER_TILES 64
 #define RIVAL_TILES 60

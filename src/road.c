@@ -177,7 +177,8 @@ __attribute__((noinline)) void road_raster(void)
     }
     {
         u32 *p = (u32*) (lx + TOP_LINE), *q = (u32*) (rx + TOP_LINE); s16 m = samp_y[0], run = 0, q0, plain = 1;
-        u32 none_l = 0x04000400, none_r = 0xFC00FC00; i = (BAR_LINE - TOP_LINE) / 8 - 1;
+        u32 none_l = 0x02800280, none_r = 0xFD80FD80;        /* 640: not 1024, there the plane starts again and the middle of the road peeps in at the side */
+        i = (BAR_LINE - TOP_LINE) / 8 - 1;
         asm volatile ("1: move.l %[a],(%[p])+\n move.l %[a],(%[p])+\n move.l %[a],(%[p])+\n move.l %[a],(%[p])+\n"
                       "   move.l %[b],(%[q])+\n move.l %[b],(%[q])+\n move.l %[b],(%[q])+\n move.l %[b],(%[q])+\n dbra %[n],1b"
                       : [p] "+a" (p), [q] "+a" (q), [n] "+d" (i) : [a] "d" (none_l), [b] "d" (none_r) : "cc", "memory");

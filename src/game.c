@@ -120,7 +120,7 @@ static void reset_race(void)
     {
         Rider *r = &rv[i];
         r->tot = ppos + (i + 1) * 7L * 256; r->pos = wrap(r->tot);
-        r->x = r->tx = (i & 1) ? 700 : -700; r->v = 0; r->lean = 0; r->team = FR_RIVAL + (i % 3) * (N_RIVAL_SIZE * 3);            /* red, yellow, green */
+        r->x = r->tx = (i & 1) ? 700 : -700; r->v = 0; r->lean = 0; r->team = FR_RIVAL + (i % 3) * (N_RIVAL_SIZE * N_LEAN);            /* red, yellow, green */
         r->skill = 208 + i * 4;                                 /* of 256, front runners are faster */
     }
     for (i = 0; i < N_LAPS; i++) lap_t[i] = 0;
@@ -441,11 +441,12 @@ static __attribute__((noinline)) void draw_rivals(s32 cam, u16 front)
         Rider *r = who[i]; u16 z = zz[i], sz = 0; s16 x, y;
         if (z > rival_z[N_RIVAL_SIZE - 2]) sz = N_RIVAL_SIZE - 1; else while (z > rival_z[sz]) sz++;
         s16 l = r->lean, al = l < 0 ? -l : l;
-        u16 team = r->team, f = team + sz * 3 + (al < 12 ? 0 : al < 38 ? 1 : 2);
+        u16 team = r->team, f = team + sz * N_LEAN + (al < 9 ? 0 : al < 25 ? 1 : al < 46 ? 2 : 3);
         /* they come before anything else that is fetched, and what they looked like in the last picture is still there: a machine never goes missing */
         Ent *e = pool_get(f);
-        if (!e) e = pool_near(f, team, team + N_RIVAL_SIZE * 3 - 1, 5);
+        if (!e) e = pool_near(f, team, team + N_RIVAL_SIZE * N_LEAN - 1, 6);
         if (!e) e = pool_must(f);
+        while (!e && (f += N_LEAN) < team + N_RIVAL_SIZE * N_LEAN) if (!(e = pool_has(f))) e = pool_must(f);      /* too large for what is left of the transfer time: the next smaller one for a frame */
         if (!e) { dbg_gone++; continue; }
         road_at(z); road_lat(r->x, &x, &y);
         spr_add(e->frame, T_POOL + e->page * PAGE, x, y, A_PAL(3) | (road_hidden(z) ? A_BEHIND : 0) | (l > 0 ? flip_of(e->frame) : 0));
@@ -583,7 +584,7 @@ static __attribute__((noinline)) void draw_patches(s32 cam, u16 n, u16 rows)
 
     for (; n < rows; n++, b++, z += 1024)
     {
-        if (cnt >= 80 || out_of_time(168)) break;                          /* only the farthest, least visible ones are missing then */
+        if (cnt >= 80 || out_of_time(156)) break;                          /* only the farthest, least visible ones are missing then */
         if (z < 1200) continue;
         u16 h = hash(b >= N_SEG * 2 ? b - N_SEG * 2 : b); s16 x, y, dx, dy, ex, ey;
         const Patch1 *q = set + pick(z, patch_z, 6);
@@ -704,8 +705,8 @@ static __attribute__((noinline)) void draw_scenery(s32 cam)
             if ((u8) (what >> 16) >= WALL_STAND) what &= 0xFF00FFFF;
         }
         if (!what && sd != line) continue;
-        if (loads > 1 && out_of_time(130)) loads = 1;                       /* short of time: make do with what is there, but leave nothing out */
-        if (out_of_time(186)) { dbg_cut++; reach = z; break; }                    /* emergency only */
+        if (loads > 1 && out_of_time(112)) loads = 1;                       /* short of time: make do with what is there, but leave nothing out */
+        if (out_of_time(174)) { dbg_cut++; reach = z; break; }                    /* emergency only */
         row_at(m); u16 hid = road_hidden(z) ? A_BEHIND : 0;
         while (z > *zz) { zz++; sz++; }
         s16 cx = at_x, cy = at_y, sc = at_sc, nx = 0, ny = 0, ns = 0;
@@ -817,10 +818,13 @@ static u16 pose;
 static void pick_pose(void)                      /* before anything else is streamed: this one cannot wait */
 {   /* with some play, so that it does not flicker between two drawings */
     s16 al = lean < 0 ? -lean : lean;
+    if (pose == N_POSE) pose = 0;
     if (al > pose * POSE_STEP + POSE_STEP / 2 + 2 || al + POSE_STEP / 2 + 2 < pose * POSE_STEP) pose = (al + POSE_STEP / 2) / POSE_STEP;
     if (al >= 62 || pose > N_POSE - 1) pose = N_POSE - 1; else if (al < 4) pose = 0;
     if (state == ST_CRASH) pose = st_timer < 44 ? N_POSE - 1 - ((st_timer >> 2) & 1) : 0;
-    if (pose + FR_PLAYER != pframe_vram) { stream(FR_PLAYER + pose, T_PLAYER); pframe_vram = pose + FR_PLAYER; }
+    /* one foot on the ground until she moves off */
+    if (state == ST_GRID || (pframe_vram == N_POSE && state == ST_RACE && speed < 60)) pose = N_POSE;
+    if (pose != pframe_vram) { stream(FR_PLAYER + (pose << 1), T_PLAYER); pframe_vram = pose; }      /* with the hair of both pictures */
 }
 
 static __attribute__((noinline)) void draw_player(void)
@@ -834,8 +838,11 @@ static __attribute__((noinline)) void draw_player(void)
     }
     else if ((skid_t > 2 || offroad) && speed > 700) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 3) << 2) - 6, y - 5, A_PAL(1));
     else if (f == N_POSE - 1 && speed > 1500 && (tick & 2)) spr_add(FR_SMOKE + (tick & 1), T_SHEET, 160 - (lean >> 1) + ((tick & 1) << 2), y - 4, A_PAL(1));     /* sliding */
-    if (fl) fl = flip_of(FR_PLAYER + f);
-    spr_add(FR_PLAYER + f, T_PLAYER, 160, y, A_PAL(2) | fl);
+    static u8 wave, wave_t;                         /* her hair in the wind: another picture every 3 frames */
+    if (speed > 300 && ++wave_t >= 3) { wave_t = 0; wave ^= 1; }
+    if (f == N_POSE) fl = wave = 0;
+    if (!f && state != ST_CRASH) fl = 0;            /* upright there is one drawing only: flipping it would throw the hair across */
+    spr_add(FR_PLAYER + (f << 1) + wave, T_PLAYER, 160, y, A_PAL(2) | fl);
 }
 
 static __attribute__((noinline)) void draw_scene(void)
@@ -860,7 +867,7 @@ static __attribute__((noinline)) void draw_scene(void)
     dbg_s0 = spr_count;
     loads = first_pic ? 99 : 4; spr_max = 77; draw_scenery(cam); spr_max = 80;        /* some places are for the horizon */
     dbg_s1 = spr_count;
-    if (spr_count >= 77 || out_of_time(166)) { if (reach > 14000) reach -= 800; } else if (spr_count < 71 && !out_of_time(135) && reach < WALL_END) reach += 120;
+    if (spr_count >= 77 || out_of_time(152)) { if (reach > 14000) reach -= 800; } else if (spr_count < 71 && !out_of_time(120) && reach < WALL_END) reach += 120;
     loads = first_pic ? 9 : 1; draw_far();
     dbg_s2 = spr_count;
     draw_patches(cam, 0, 7);                        /* what is left of the table and of the 320 pixels a line: one grain less does not show */

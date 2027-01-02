@@ -8,8 +8,8 @@ typedef struct { const Piece *p; u16 first, count, n; s16 r, up, dn; } Frame;   
 extern const Frame frames[];
 extern const u16 game_pal[64], title_pal[64];
 #define FR_PLAYER 43
-#define FR_RIVAL 51
-#define FR_NEEDLE 141
+#define FR_RIVAL 52
+#define FR_NEEDLE 172
 #define FR_PATCH 0
 #define FR_HILL 24
 #define FR_CLOUD 26
@@ -20,7 +20,7 @@ extern const u16 game_pal[64], title_pal[64];
 #define FR_DOT 38
 #define FR_LAMP 40
 #define FR_STREAM 43                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */
-#define N_STREAM 1021
+#define N_STREAM 1052
 extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */
 #define SC_TREE 0
 #define SC_POLE 1
@@ -43,6 +43,7 @@ extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame
 #define N_BRIDGEZ 8
 #define N_OVER 4
 #define N_RIVAL_SIZE 10
+#define N_LEAN 4                          /* drawings of a rival in each size */
 extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */
 #define TI_FONT8 0
 #define TI_FONT8Y 45
@@ -62,12 +63,12 @@ extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each siz
 #define CH16W "POSITNHDRAUEMGL"
 #define CH8K " 123456AUTOMICNL"
 #define CH8H "123456"
-#define N_POSE 8                          /* drawings of the player from upright to full lean */
+#define N_POSE 4                          /* drawings of the player from upright to full lean */
 #define N_PLANE_TILES 107
 #define N_FONT_TILES 182
 #define N_SHEET_TILES 347
 #define N_TITLE_TILES 1190
-#define PLAYER_TILES 64
-#define RIVAL_TILES 60
+#define PLAYER_TILES 106
+#define RIVAL_TILES 81
 #define NEEDLE_TILES 6
 #endif

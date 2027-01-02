@@ -2,22 +2,16 @@
 """Generates every graphic of the game -> res/*.bin, inc/gfx_data.h, src/gfx_data.c"""
 import os
 os.environ.setdefault("OMP_NUM_THREADS", "1"); os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")   # Pool does the threading
-import sys, json, hashlib, pickle, tempfile
+import sys, json
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from multiprocessing import Pool
-import bike3d as B
 import title_pic
 from font57 import G as GLYPH
 import trackside as T
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'); RES = ROOT + '/res/'
-# drawings taken from a recording (import_bike.py) go into a tree of their own that git ignores; without them: ours
-LOCAL = pickle.load(open(ROOT + '/local_art/bike.pkl', 'rb')) if '--local' in sys.argv else None
-GEN = ROOT + '/local_art/gen' if LOCAL else ROOT
-if LOCAL:
-    sys.argv.remove('--local'); RES = GEN + '/res/'; B.PAL_PLAYER, B.PAL_RIVAL = LOCAL['pal_p'], LOCAL['pal_r']
-    for d_ in ('res', 'inc', 'src'): os.makedirs(GEN + '/' + d_, exist_ok=True)
+GEN = ROOT
 rng = np.random.default_rng(1990)
 
 # camera constants, shared with src/road.c -------------------------------
@@ -26,7 +20,8 @@ SIZE = float(os.environ.get('BIKE_SIZE', .72))         # of all motorcycles; 1 =
 
 PAL0 = ['000', '000', '666', '888', '666', '444', 'EEE', 'AAA', '0EE', '08E', '00E', 'EC0', 'E60', '222', 'A88', '444']
 PAL1 = ['000', '000', 'EA2', '262', '282', '242', 'EEE', 'ECA', '024', 'ACE', '68A', 'E40', '020', '04E', '484', 'EC8']
-PALS = [PAL0, PAL1, B.PAL_PLAYER, B.PAL_RIVAL]
+RIDERS = json.load(open(ROOT + '/tools/riders.json')); PLAYER, RIVAL = RIDERS['player'], RIDERS['rival']      # drawn by hand: import_riders.py
+PALS = [PAL0, PAL1, PLAYER['pal'], RIVAL['pal']]
 
 
 def pack(img):
@@ -93,6 +88,40 @@ class Sheet:
             del s.tiles[f:]; s.tiles += t; s.frames.append(whole)
         else: s.frames.append((f, c, [(-x - w * 8, y, w, h, q | 0x800) for x, y, w, h, q in pcs] + pcs))
         return n
+
+
+def add_player(sh):
+    """two frames for each lean: hair down / up, and the grooves of the tyre.  They share the tiles of the machine, and both versions of hair and
+    tyre come with them: changing takes no transfer"""
+    im = np.array(Image.open(ROOT + '/tools/player.png')); w, h = PLAYER['cell']; out = []
+    for i, (ax, ay) in enumerate(PLAYER['anchor']):
+        a, b = (np.pad(im[j * h:(j + 1) * h, i * w:(i + 1) * w], 16) for j in (0, 1)); ys, xs = np.nonzero(a != b); half = ay * 11 // 20 + 16; parts = [a]
+        for m in (ys < half, ys >= half):
+            y_, x_ = ys[m], xs[m]; best = None
+            for oy in range(8):
+                for ox in range(8):                             # where the cut costs the least
+                    y0, x0 = y_.min() - oy, x_.min() - ox; y1, x1 = y0 + -(-(y_.max() + 1 - y0) // 8) * 8, x0 + -(-(x_.max() + 1 - x0) // 8) * 8
+                    body = parts[0].copy(); body[y0:y1, x0:x1] = 0; l = [body]
+                    for q in (a, b): t = np.zeros_like(a); t[y0:y1, x0:x1] = np.where(parts[0] | (q != a), q, 0)[y0:y1, x0:x1]; l.append(t)
+                    t = Sheet(); k = [t.frames[t.add(q, 0, 0)] for q in l]; c = len(t.tiles) + 5 * (len(k[0][2]) + len(k[1][2]))
+                    if best is None or c < best[0]: best = (c, l)
+            parts = [best[1][0]] + parts[1:] + best[1][1:]
+        (f0, n0, p0), *v = [sh.frames[sh.add(q, ax + 16, ay + 16)] for q in parts]; del sh.frames[-5:]
+        for j in (0, 1): sh.frames.append((f0, len(sh.tiles) - f0, [(x, y, c, r, t + f - f0) for f, n, p in (v[j], v[2 + j]) for x, y, c, r, t in p] + p0)); out.append(len(sh.frames) - 1)
+    return out + [sh.add(np.array(Image.open(ROOT + '/tools/start.png')), *PLAYER['start'])]      # waiting for the lights
+
+
+def add_rivals(sh):
+    """[team][size][lean]: the drawing is green; the others are the same with the colours changed"""
+    im = np.array(Image.open(ROOT + '/tools/rival.png')); out = []
+    for d, m in ((6, 7), (8, 9), (10, 11)):
+        c = np.arange(16, dtype=np.uint8); c[10], c[11] = d, m
+        for i, (x, y, w, h, ax, ay) in enumerate(RIVAL['box']):
+            q = c[im[y:y + h, x:x + w]]; out.append(sh.add(q, round(ax), ay) if i % N_LEAN else sh.add_sym(q[:, round(ax):], ay))      # upright: symmetric, so that flipping changes nothing
+    return out
+
+
+N_LEAN = 4
 
 
 def poly(w, h, layers, ss=4):
@@ -406,36 +435,9 @@ def main():
     BJ = [(k, z, d_) for k in range(len(T.OVER) + 1) for d_ in T.ROLLS for z in T.BRIDGE_Z]; nw, no = len(WJ), len(OJ)
     with Pool(4) as p:
         jk = p.starmap_async(T.kerb, [(i, j, k) for j in range(len(T.ROLLS)) for i in range(len(T.KERB)) for k in range(len(T.KERB_C))]); jw = p.starmap_async(T.wall, WJ, chunksize=16); jo = p.starmap_async(T.gantry, OJ); jl = p.starmap_async(T.slice_, BJ); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
-        # player: 9 lean steps streamed by DMA
-        # lean, body offset, yaw.  The further it leans, the more it shows its side.  The camera rolls the other way on top of it
-        pl = [(0, 0, 0), (7, .13, 0), (15, .29, 0), (24, .46, 0), (33, .62, 0), (42, .78, -1), (49, .91, -3), (54, 1, -9)]
-        top = round(70 * SIZE); rv_px = [round(top * (6 / top) ** (i / 9)) for i in range(10)]; rv_l = [(0, 0, 0), (24, .46, 0), (48, .90, -3)]; teams = ('RR', 'RY', 'RG')
-        jobs = [(176, 136, 62 * SIZE, np.radians(a), h, 3, 14, True, np.radians(y), 122) for a, h, y in pl]
-        for s in rv_px:                                     # the first is as large as the player, for machines right beside him
-            s *= 62 / 70
-            for a, h, y in rv_l:
-                w = int(s * 3.4) + 8; jobs.append((w, int(s * 2.5) + 8, s, np.radians(a), h, 3 if s > 12 else 5, max(1, round(s * .13)), True, np.radians(y), w * .62, teams))
-        # ray-marching is the slow part: cache it on (model source, job list)
-        key = hashlib.sha1(open(B.__file__, 'rb').read() + open(ROOT + '/tools/racer.c', 'rb').read() + repr(jobs).encode()).hexdigest()[:16]
-        cf = os.path.join(tempfile.gettempdir(), 'gprider_%s.pkl' % key)
-        if os.path.exists(cf): R = pickle.load(open(cf, 'rb'))
-        else: B.tool(); R = p.starmap(B.render, jobs, chunksize=1); pickle.dump(R, open(cf, 'wb'))
         ttl = title(); side = jw.get() + jo.get() + jl.get(); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet(); bikes.even = True
-    up = lambda img, ax, ay: bikes.add_sym(img[:, int(ax):], ay)         # upright: symmetric, so that flipping changes nothing
-    fr['PLAYER'] = [(bikes.add if i else up)(R[i][0], 122 - round(43 * SIZE * np.sin(np.radians(pl[i][0]))), 122) for i in range(len(pl))]     # pivot near the middle: the tail goes wide
-    fr['RIVAL'] = [(bikes.add if i % 3 else up)(R[len(pl) + i][t], int(jobs[len(pl) + i][9] - .74 * jobs[len(pl) + i][2] * np.sin(jobs[len(pl) + i][3])), jobs[len(pl) + i][1] - jobs[len(pl) + i][6]) for t in range(3) for i in range(len(rv_px) * 3)]
-    if LOCAL:
-        bikes = Sheet(); bikes.even = True; A = LOCAL['anchor']; half = lambda o: o[:, A[0][0] - 1:]          # with the exhaust; - 1 = the middle of the tyre
-        O = [shrink(o, round(o.shape[1] * SIZE), round(o.shape[0] * SIZE), LOCAL['pal_p']) for o in LOCAL['player']]; R = [[o] for o in O]
-        h_ = half(LOCAL['player'][0]); h_ = shrink(h_, round(h_.shape[1] * SIZE), O[0].shape[0], LOCAL['pal_p'])
-        fr['PLAYER'] = [bikes.add_sym(h_, A[0][1] * SIZE)] + [bikes.add(o, a[0] * SIZE, a[1] * SIZE) for o, a in zip(O[1:], A[1:])]; fr['RIVAL'] = []
-        R[0] = [np.concatenate([h_[:, ::-1], h_], 1)]
-        for t in range(3):
-            for s in rv_px:
-                k = s / 70.; h_ = half(LOCAL['rivals'][t][0]); fr['RIVAL'].append(bikes.add_sym(shrink(h_, max(1, round(h_.shape[1] * k)), round(h_.shape[0] * k), LOCAL['pal_r']), A[0][1] * k))
-                for o, a in zip(LOCAL['rivals'][t][1:], (A[1], A[3])):
-                    h, w = o.shape; q = shrink(o, round(w * k), round(h * k), LOCAL['pal_r']); fr['RIVAL'].append(bikes.add(q, a[0] * k, a[1] * k))
+    fr['PLAYER'] = add_player(bikes); fr['RIVAL'] = add_rivals(bikes); rv_px = RIVAL['sizes']; top = rv_px[0]
     fr['NEEDLE'] = [bikes.add(needle(i), 20, 20) for i in range(32)]
 
     fr['PATCH'] = [sheet.add(*patch(k, z, t)) for k in range(2) for t in (0, .25) for z in PATCH_Z]
@@ -535,7 +537,7 @@ def main():
           '#define N_WROLL %d' % nr, '#define N_SLOPE %d' % len(T.SLOPES), '#define N_WLOW %d' % T.N_LOW, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(len(q[1]) == 1 for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSIZE %d' % ns, '#define WALL_ODD %d                  /* 1/256 m: low walls 16 m long from here on */' % lim(T.Z0)[T.FAR_LOW - 1], '#define WALL_STAND %d' % (T.STAND + 1), '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
     zz = [1346 * top / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
     c += ['const u16 rival_z[N_RIVAL_SIZE] = { ' + ', '.join('%d' % z_ for z_ in zz) + ', 65535 };', '']
-    h += ['#define N_RIVAL_SIZE %d' % len(rv_px), 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']
+    h += ['#define N_RIVAL_SIZE %d' % len(rv_px), '#define N_LEAN %d                          /* drawings of a rival in each size */' % N_LEAN, 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']
     c += ['static const Piece pieces[] = {'] + piece + ['};', '', 'const Frame frames[] = {'] + fl + ['};', '']
     pal = [int(x, 16) for p_ in PALS for x in p_]
     c += ['const u16 game_pal[64] = { ' + ', '.join('0x%03X' % v for v in pal) + ' };']
@@ -543,7 +545,7 @@ def main():
     c += ['const u16 title_pal[64] = { ' + ', '.join('0x%03X' % v for v in tp_) + ' };']
     for n, v in marks.items(): h.append('#define TI_%s %d' % (n, v))
     h += ['#define CH16 "%s"' % CH16, '#define CH8 "%s"' % CH8.replace('"', '\\"'), '#define CH8Y "%s"' % CH8Y.replace('"', '\\"'), '#define CH16L "%s"' % CH16L, '#define CH16K "%s"' % CH16K, '#define CH16W "%s"' % CH16W, '#define CH8K "%s"' % CH8K, '#define CH8H "%s"' % CH8H]
-    h += ['#define N_POSE %d                          /* drawings of the player from upright to full lean */' % len(fr['PLAYER'])]
+    h += ['#define N_POSE %d                          /* drawings of the player from upright to full lean */' % (len(fr['PLAYER']) // 2)]
     h += ['#define N_PLANE_TILES %d' % len(pool), '#define N_FONT_TILES %d' % len(font), '#define N_SHEET_TILES %d' % len(sheet.tiles), '#define N_TITLE_TILES %d' % len(tp),
           '#define PLAYER_TILES %d' % max(bikes.frames[i][1] for i in fr['PLAYER']), '#define RIVAL_TILES %d' % max(bikes.frames[i][1] for i in fr['RIVAL']),
           '#define NEEDLE_TILES %d' % max(bikes.frames[i][1] for i in fr['NEEDLE']), '#endif', '']
@@ -553,10 +555,9 @@ def main():
     fixed = len(pool) + len(font) + len(sheet.tiles); print('resident', fixed)
     # preview for humans
     if len(sys.argv) > 1:
-        pv = np.zeros((640, 1024, 3), np.uint8) + 70; R3 = [B.rgb(p_) for p_ in PALS]
+        pv = np.zeros((640, 1024, 3), np.uint8) + 70; R3 = [np.array([[int(v, 16) * 17 for v in w[::-1]] for w in p_], np.uint8) for p_ in PALS]
         def blit(im, x, y, p_): v = pv[y:y + im.shape[0], x:x + im.shape[1]]; im = im[:v.shape[0], :v.shape[1]]; v[im > 0] = R3[p_][im][im > 0]
-        x = 0
-        for i in range(len(fr['PLAYER'])): blit(R[i][0][:, 24:152], x, 0, 2); x += 128
+        blit(np.array(Image.open(ROOT + '/tools/player.png')), 0, 0, 2); blit(np.array(Image.open(ROOT + '/tools/rival.png'))[:180], 400, 0, 3)
         x = 0
         for t in (0, .19):
             for z in PATCH_Z: im = patch(0, z, t)[0]; blit(im, x, 360, 0); blit(im, x, 390, 1); x += im.shape[1]

@@ -155,11 +155,29 @@ static inline void down(s16 *o, s16 x, s16 y)
     fill_b(o + e, BAR_LINE - e, x);
 }
 
+/* The edge that the far end swung away from, where it climbs out of the picture at the side: below it there is road as well, from the side
+ * of the screen (x = side) up to the edge.  Only the lines above all the rest are still to be had (t), a line can only show one stretch. */
+static __attribute__((noinline)) void beside(const s16 *px, const s16 *py, s16 k, s16 t, s16 side, s16 *at_side, s16 *at_edge)
+{
+    for (; k > 0; k--)
+    {
+        s16 x0 = px[k], y0 = py[k], y = y0 >> 3, n = (py[k - 1] >> 3) + 1, dy = y0 - py[k - 1], q;
+        if (y >= t) y = t - 1;
+        if (n < TOP_LINE) n = TOP_LINE;
+        if (y < n) continue;
+        s16 dx = px[k - 1] - x0, lim = dy > 500 ? 32000 : dy << 6;
+        q = dx > lim ? 16384 : dx < -lim ? -16384 : div16((s32) dx << 8, dy);
+        s32 acc = ((s32) x0 << 13) + ((s32) mul16(y0 - (y << 3), q) << 5), st = (s32) q << 8;
+        for (; y >= n; y--) { at_side[y] = side; at_edge[y] = acc >> 16; acc += st; }
+        t = n; if (t < road_top) road_top = t;
+    }
+}
+
 #define FOLD(t_) { s16 l_ = (t_) >> 3; plain = 0; if (l_ < road_low) road_low = l_; }
 __attribute__((noinline)) void road_raster(void)
 {
     s16 ax[NS], ay[NS], bx[NS], by[NS]; u16 i; s16 y;
-    s16 hy = road_hy << 3;
+    s16 hy = road_hy << 3, far;
 
     for (i = 0; i < NS; i++)
     {
@@ -221,6 +239,10 @@ __attribute__((noinline)) void road_raster(void)
             m = Y1; run = 1;
         }
         if (run) outline(ax[i], ay[i], bx[i], by[i]);
+        /* only if the far end does not climb a lot itself: between the two it would all be road */
+        far = road_top;
+        if (ka && (ay[ka] >> 3) - far < 30) beside(ax, ay, ka, far, -320, lx, rx);
+        else if (kb && (by[kb] >> 3) - far < 30) beside(bx, by, kb, far, 640, rx, lx);
     }
     s16 top = road_top;
 
@@ -239,6 +261,8 @@ __attribute__((noinline)) void road_raster(void)
          * Where the inner edge is out of sight the width is free: take the row whose shade suits the distance. */
         s16 nat = (y - road_hy) * 7, w, q, t, k = r_sin > 0 ? 336 : 16;
         if (y & 1) { s16 c = r_sin > 0 ? *l : *r; l++; r++; *hs++ = c - 512; *vs++ = -y; y++; n--; nat += 7; }
+        s16 rest = 0;
+        if (far > y + 2 && road_top < far) { s16 a = (far - y) >> 1; rest = ((n + 1) >> 1) - a; n = a * 2 - 1; nat = 300 - 14 * a; }       /* the part above the far end */
         n = (n + 1) >> 1;                                       /* pairs of lines; the last is an even one */
         /* first line: row = min(w, max(needed, nat)) / 4; q = width needed to reach the side of the screen */
 #define ROW  "   cmp.w %[q],%[w]\n ble.s 3f\n cmp.w %[nat],%[q]\n bge.s 2f\n move.w %[nat],%[q]\n" \
@@ -248,7 +272,7 @@ __attribute__((noinline)) void road_raster(void)
 #define TAIL "   sub.w %[y],%[w]\n move.w %[w],(%[vs])+\n addq.l #2,%[vs]\n addq.w #2,%[y]\n add.w #14,%[nat]\n dbra %[n],1b"
 #define REGS : [l] "+a" (l), [r] "+a" (r), [hs] "+a" (hs), [vs] "+a" (vs), [y] "+d" (y), [n] "+d" (n), [nat] "+d" (nat), \
                [w] "=&d" (w), [q] "=&d" (q), [t] "=&d" (t) : [k] "r" (k) : "cc", "memory"
-        if (--n >= 0)
+        while (--n >= 0)
         {
             if (r_sin > 0) asm volatile (
                 "1: move.w (%[l])+,%[t]\n move.w (%[r])+,%[w]\n addq.l #2,%[r]\n"
@@ -264,6 +288,7 @@ __attribute__((noinline)) void road_raster(void)
                 "   sub.w %[w],%[t]\n sub.w %[w],%[t]\n sub.w #512,%[t]\n move.w %[t],(%[hs])+\n"
                 "   move.w (%[r])+,%[t]\n cmp.w #950,%[t]\n ble.s 7f\n move.w #950,%[t]\n"
                 "7: sub.w %[w],%[t]\n sub.w %[w],%[t]\n sub.w #514,%[t]\n move.w %[t],(%[hs])+\n" TAIL REGS);
+            n = rest; rest = 0; nat = (y - road_hy) * 7;
         }
 #undef ROW
 #undef TAIL

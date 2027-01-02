@@ -84,7 +84,7 @@ def t_pits(u, v, d, c):
 # The strips are cut across and joined: each is a little longer than needed, the nearer one covers the rest.  What tells the drawings of
 # one size apart is only how steeply the foot runs on the screen, whatever the reason (the camera leans, we are close to it, a bend).
 # Upright things stay nearly upright then: a building turned by the whole 24 degrees seems to fall over.
-SLOPES = [-.28, -.12, .03, .18, .34, .52, .74]; LEAN = .22
+SLOPES = [-.28, -.12, .03, .18, .34, .52, .74, 1.05]; LEAN = .22
 LEN = [50, 44, 38, 15]                                     # pixels
 #        name       texture    from the centre line (m), height, palette, the largest drawing is the one for this distance
 WALLS = [('RAIL', t_rail, 10.5, 1.1, 0, 17), ('RAILF', t_railf, 10.5, 2.9, 0, 33), ('ADS', t_ads, 10.5, 1.2, 0, 17), ('BARRIER', t_barrier, 12, 1.1, 1, 17),
@@ -94,7 +94,7 @@ N_LOW = 5; STAND = 10                                      # the first ones come
 WALLS += [('END',) + WALLS[q][1:] for q in (10, 11, 12)]
 ENDS = {10: 13, 11: 14, 12: 15}                            # the first block of a row, with its end wall
 ALT = [9 if q == 7 else q for q in range(len(WALLS))]      # what stands between two of them
-Z0 = [21 * 1.58 ** i for i in range(4)]; FAR_LOW = 2        # low ones, from this size on: 16 m as well
+Z0 = [21 * 1.58 ** (i / 2) for i in range(7)] + [120, 190]; FAR_LOW = 3        # low ones, from this size on: 16 m as well
 #          along the road (m), half width, height, 1 = fir
 TREES = {'HILL': ((1.6, 1.4, 3.6, 0), (4.6, 1.6, 4.3, 0), (7.8, 1.4, 3.5, 0), (10.6, 1.6, 4.2, 0), (13.8, 1.4, 3.7, 0)), 'BANK': ((1.8, 1.6, 2.1, 0), (5.2, 1.7, 2.4, 0), (8.8, 1.6, 2.1, 0), (12.4, 1.8, 2.4, 0)),
          'WOODS': ((1.3, 1.0, 4.4, 1), (4.0, 1.4, 4.0, 0), (6.6, 1.0, 5.0, 1), (10.0, 1.5, 4.2, 0), (13.4, 1.0, 4.7, 1))}
@@ -134,11 +134,13 @@ BLOCK = {'STAND': (1.6, .85, 4.2, lambda *a: hoarding(*a, ((13, 'MEGA'), (10, 'A
 
 def size(n, i):
     """the drawing really used for distance i"""
-    return max(i, min(range(len(Z0)), key=lambda k: abs(Z0[k] - WALLS[n][5])))
+    low = n < N_LOW or i < 7 and n >= STAND                  # trees and boards have all the sizes, so that they grow evenly; the last two are for things just coming up
+    i = max(i, min(range(7), key=lambda k: abs(Z0[k] - WALLS[n][5])))
+    return min(i + i % 2, 6) if low else i
 
 
 def length(n, i):
-    k = size(n, i); return LEN[k] if n < N_LOW else ((56, 56, 54, 20) if n >= STAND else (50, 50, 42, 17))[k]
+    k = size(n, i); return LEN[k // 2] if n < N_LOW else ((56, 56, 56, 55, 54, 34, 20, 13, 8) if n >= STAND else (50, 50, 50, 46, 42, 27, 17, 12, 8))[k]
 
 
 def wall(n, i, j):
@@ -176,35 +178,39 @@ def wall(n, i, j):
 
 # ---- kerbs as in the arcade game: bars lying across, red and white in turn every 4 m, a pair in one drawing, far away two
 # Never wider than the machine: nearer than that the same ones are moved on, one by one
-KERB = [(8.4, 'r'), (8.4, 'w')] + [(9. * 1.55 ** i, 'rw') for i in range(3)] + [(19. * 1.6 ** i, 'rwrw') for i in range(4)]
-KERB_Z = [0, 0]                                     # which of the single ones
+# Close by each bar is a drawing and goes exactly where it belongs; further away two or four of them are one drawing, set back from each
+# other as perspective wants it.  The size depends on the distance and on nothing else, so none is larger than the one in front of it;
+# which way and how steeply they are set back has drawings of its own, for bends, hills and crests
+KERB_NEAR = [6.6, 8.6, 11.2, 14.6]
+KERB = [(z, c) for c in ('r', 'w') for z in KERB_NEAR] + [(13. * 1.28 ** i, 'rw') for i in range(3)] + [(26. * 1.36 ** i, 'rwrw') for i in range(4)]
+KERB_Z = [0] * (2 * len(KERB_NEAR))                 # which of the single ones
 KERB_W = 1.25
-KERB_C = [-6., 0., 5., 10., 16.]                          # how far from the camera sideways, that is how much the others are set in
+KERB_C = [-6., -3., -1., 1., 3., 5., 7., 9.5, 12.5, 17., 24., 34.]     # how far from the camera sideways
+KERB_UP = [.2, 1., 1.8]                         # how much they climb, 1 = on the level
 
 
-def kerb_w(i, k):
-    """from the first bar to where the next drawing starts"""
-    z, s = KERB[i]; return F * KERB_C[k] * (1 / z - 1 / (z + 4 * len(s)))
+def kerb_step(i, j):
+    """where the next drawing starts is this times (-sideways, height of the camera) on the screen, with the camera upright"""
+    z, s = KERB[i]; return F * (1 / z - 1 / (z + 4 * len(s))) * (1 + np.tan(np.radians(ROLLS[j])) ** 2)
 
 
-def kerb(i, j, k):
+def kerb(i, j, k, up):
     """right hand side; anchor = inner foot of the first bar, at the edge of the road"""
-    z, s = KERB[i]; t = np.tan(np.radians(ROLLS[j])); W, H = 560, 260; ax, ay = 280, 190; y, x = np.mgrid[0:H * SS, 0:W * SS]; x = (x + .5) / SS - ax; y = (y + .5) / SS - ay
-    if len(s) == 1 and k: return None
-    Y0 = CAMH * F / z; c = np.zeros(x.shape, np.uint8)
+    z, s = KERB[i]; t = np.tan(np.radians(ROLLS[j])); W, H, ax, ay = (560, 260, 280, 190) if z < 20 else (320, 170, 160, 120)
+    if len(s) == 1 and (k or up != KERB_UP[0]): return None
+    y, x = np.mgrid[0:H * SS, 0:W * SS]; x = (x + .5) / SS - ax; y = (y + .5) / SS - ay; Y0 = CAMH * F / z; c = np.zeros(x.shape, np.uint8)
     for n in range(len(s) - 1, -1, -1):
         zz = z + 4 * n; hi, lo = (7, 6) if s[n] == 'r' else (5, 4); dx = F * KERB_C[k] * (1 / zz - 1 / z)
-        Y1 = CAMH * F / zz; px = x - dx - (Y1 - Y0) * t; py = y - (Y1 - Y0) + dx * t; u = (px - py * t) / (1 + t * t); v = -(py + px * t) / (1 + t * t)
+        Y1 = CAMH * F / zz; dy = (Y1 - Y0) * up; px = x - dx - dy * t; py = y - dy + dx * t; u = (px - py * t) / (1 + t * t); v = -(py + px * t) / (1 + t * t)
         top = Y1 - (CAMH - .26) * F / (zz + 1.0); w = KERB_W * F / zz; r = min(top * .45, .3 * F / zz)
         a = np.clip(np.minimum(u, w - u), -9, r); b = np.clip(np.minimum(v, top - v), -9, r); m = (a >= 0) & (b >= 0) & ((r - a) ** 2 + (r - b) ** 2 <= r * r)
         c[m] = hi; c[m & (v < .2 * F / zz)] = lo
-    if KERB_C[k] > 0: c[x > 330 - KERB_C[k] * F / z] = 0      # out of the picture
     return crop(down(c), ax, ay) if c.any() else None
 
 
 # ---- across the road.  drawn whole from 26 m on, nearer as a row of plain slices 32 pixels wide
 OVER = [('GATE', 6, 13, 'SUZUKA CIRCUIT', 5.6, 1.9, 11), ('ARCH', 13, 6, 'SUZUKA', 5.4, 2.0, 11), ('BLUE', 12, 6, 'BLUE SKY', 5.4, 1.7, 11), ('YELLOW', 8, 13, 'TURBO', 5.4, 1.5, 11)]        # bridge = the next number
-OVER_Z = [27 * 1.3 ** i for i in range(6)]
+OVER_Z = [27 * 1.3 ** i for i in range(9)]
 
 
 def gantry(k, i, deg):

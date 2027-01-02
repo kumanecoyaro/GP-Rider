@@ -214,7 +214,7 @@ def shrink(big, w, h, pal):
     return o
 
 
-SCEN_PX = [6, 10, 17, 28, 46, 76]          # a few sizes are enough: it is the moving that counts
+SCEN_PX = [2, 4, 6, 8, 11, 14, 18, 23, 29, 37, 46, 59, 76]          # tall and thin: in small steps, or they seem to shoot up
 #        name     drawing             width / height, real height (m), largest size
 SCEN = [('TREE', lambda: tree(160)[0], .8, 6.0, 46), ('POLE', lambda: T.pole(160), .2, 8.5, 76), ('HUT', T.hut, 56 / 48, 2.8, 28),
         ('TOWER', T.tower, .3, 13.0, 76), ('MARKER', T.marker, 60 / 72, 1.9, 28)]
@@ -434,7 +434,7 @@ def main():
     OJ = [(k, i, d_) for k in range(len(T.OVER)) for d_ in T.ROLLS for i in range(len(T.OVER_Z))]
     BJ = [(k, z, d_) for k in range(len(T.OVER) + 1) for d_ in T.ROLLS for z in T.BRIDGE_Z]; nw, no = len(WJ), len(OJ)
     with Pool(4) as p:
-        jk = p.starmap_async(T.kerb, [(i, j, k) for j in range(len(T.ROLLS)) for i in range(len(T.KERB)) for k in range(len(T.KERB_C))]); jw = p.starmap_async(T.wall, WJ, chunksize=16); jo = p.starmap_async(T.gantry, OJ); jl = p.starmap_async(T.slice_, BJ); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
+        jk = p.starmap_async(T.kerb, [(i, j, k, v) for j in range(len(T.ROLLS)) for i in range(len(T.KERB)) for v in T.KERB_UP for k in range(len(T.KERB_C))]); jw = p.starmap_async(T.wall, WJ, chunksize=16); jo = p.starmap_async(T.gantry, OJ); jl = p.starmap_async(T.slice_, BJ); jr = p.apply_async(road_plane); jb = p.apply_async(back_plane)
         ttl = title(); side = jw.get() + jo.get() + jl.get(); krb, rp, bp = jk.get(), jr.get(), jb.get()
     bikes = Sheet(); bikes.even = True
     fr['PLAYER'] = add_player(bikes); fr['RIVAL'] = add_rivals(bikes); rv_px = RIVAL['sizes']; top = rv_px[0]
@@ -528,13 +528,13 @@ def main():
     lim = lambda z: [round(256 * (a_ * b_) ** .5) for a_, b_ in zip(z, z[1:])] + [65535]
     c += tab('u16 wall_z', '[]', lim(T.Z0)) + tab('u16 over_z', '[]', lim(T.OVER_Z)) + tab('u16 bridge_z', '[]', lim(T.BRIDGE_Z))
     c += tab('u16 over_frame', '[%d]' % len(ot), fx(ot)) + tab('u16 bridge_frame', '[%d]' % len(bt), fx(bt)) + tab('u16 kerb_frame', '[]', fx(kt)) + tab('u16 kerb_z', '[]', T.KERB_Z + lim([q[0] for q in T.KERB if q[1] == 'rw']) + lim([q[0] for q in T.KERB if q[1] == 'rwrw']))
-    kw = lambda i, k: max(-999, round(T.kerb_w(i, k)))
-    c += tab('s16 kerb_lim', '[]', [(kw(i, k) + kw(i, k + 1)) // 2 if k < 4 else 9999 for i in range(len(T.KERB)) for k in range(5)]) + tab('u16 wheel_frame', '[]', fx(wheel))
+    mid = lambda v: [(a_ + b_) / 2 for a_, b_ in zip(v, v[1:])] + [999]
+    c += tab('s16 kerb_lim', '[]', [round(q * T.kerb_step(i, j)) for j in range(nr) for i in range(len(T.KERB)) for q in mid(T.KERB_C) + [x * T.CAMH for x in mid(T.KERB_UP)]]) + tab('s16 kerb_tan', '[]', [round(65536 * np.tan(np.radians(q))) for q in T.ROLLS]) + tab('u16 wheel_frame', '[]', fx(wheel)) + tab('u16 kerb_near', '[]', lim(T.KERB_NEAR))
     h += ['#define FR_STREAM %d                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */' % nb, '#define N_STREAM %d' % len(bikes.frames),
           'extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */'] + ['#define SC_%s %d' % (q[0], i) for i, q in enumerate(SCEN)]
     h += ['extern const u16 wall_frame[];            /* [kind][slope][size] */', 'extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_len[]; extern const s16 wall_slim[];',
-          'extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];',
-          '#define N_WROLL %d' % nr, '#define N_SLOPE %d' % len(T.SLOPES), '#define N_WLOW %d' % T.N_LOW, '#define N_KERB %d' % len(T.KERB), '#define KERB_PAIR %d' % sum(len(q[1]) == 1 for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSIZE %d' % ns, '#define WALL_ODD %d                  /* 1/256 m: low walls 16 m long from here on */' % lim(T.Z0)[T.FAR_LOW - 1], '#define WALL_STAND %d' % (T.STAND + 1), '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
+          'extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[], kerb_near[]; extern const s16 kerb_lim[]; extern const s16 kerb_tan[];',
+          '#define N_WROLL %d' % nr, '#define N_SLOPE %d' % len(T.SLOPES), '#define N_WLOW %d' % T.N_LOW, '#define WALL_JOIN 0x%X' % sum(2 << i for i, q in enumerate(T.WALLS) if q[0] in ('HILL', 'BANK', 'WOODS')), '#define N_KERB %d' % len(T.KERB), '#define KERB_DIRS %d' % len(T.KERB_C), '#define KERB_UPS %d' % len(T.KERB_UP), '#define KERB_SETS %d' % (len(T.KERB_C) * len(T.KERB_UP)), '#define KERB_SIZES %d' % len(T.KERB_NEAR), '#define KERB_PAIR %d' % sum(len(q[1]) == 1 for q in T.KERB), '#define KERB_FAR %d' % sum(q[1] != 'rwrw' for q in T.KERB), '#define N_WSIZE %d' % ns, '#define WALL_ODD %d                  /* 1/256 m: low walls 16 m long from here on */' % lim(T.Z0)[T.FAR_LOW - 1], '#define WALL_STAND %d' % (T.STAND + 1), '#define N_OVERZ %d' % len(T.OVER_Z), '#define N_BRIDGEZ %d' % len(T.BRIDGE_Z), '#define N_OVER %d' % len(T.OVER)]
     zz = [1346 * top / (a_ * b_) ** .5 for a_, b_ in zip(rv_px, rv_px[1:])]            # the player is 1346 / 256 m from the camera
     c += ['const u16 rival_z[N_RIVAL_SIZE] = { ' + ', '.join('%d' % z_ for z_ in zz) + ', 65535 };', '']
     h += ['#define N_RIVAL_SIZE %d' % len(rv_px), '#define N_LEAN %d                          /* drawings of a rival in each size */' % N_LEAN, 'extern const u16 rival_z[N_RIVAL_SIZE];          /* up to what distance each size is used */']

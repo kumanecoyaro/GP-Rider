@@ -20,7 +20,7 @@ extern const u16 game_pal[64], title_pal[64];
 #define FR_DOT 38
 #define FR_LAMP 40
 #define FR_STREAM 43                    /* frames from here on live in ROM (bike_tiles), first counts pairs of tiles */
-#define N_STREAM 1052
+#define N_STREAM 2562
 extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [kind * 121 + height in pixels] */
 #define SC_TREE 0
 #define SC_POLE 1
@@ -29,17 +29,22 @@ extern const u16 scen_frame[], scen_h[]; extern const u8 scen_max[];      /* [ki
 #define SC_MARKER 4
 extern const u16 wall_frame[];            /* [kind][slope][size] */
 extern const u16 wall_lat[], wall_z[]; extern const u8 wall_pal[], wall_len[]; extern const s16 wall_slim[];
-extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[]; extern const s16 kerb_lim[];
+extern const u16 over_frame[], over_z[], bridge_frame[], bridge_z[], wheel_frame[], kerb_frame[], kerb_z[], kerb_near[]; extern const s16 kerb_lim[]; extern const s16 kerb_tan[];
 #define N_WROLL 5
-#define N_SLOPE 7
+#define N_SLOPE 8
 #define N_WLOW 5
-#define N_KERB 9
-#define KERB_PAIR 2
-#define KERB_FAR 5
-#define N_WSIZE 4
-#define WALL_ODD 10677                  /* 1/256 m: low walls 16 m long from here on */
+#define WALL_JOIN 0x2C0
+#define N_KERB 15
+#define KERB_DIRS 12
+#define KERB_UPS 3
+#define KERB_SETS 36
+#define KERB_SIZES 4
+#define KERB_PAIR 8
+#define KERB_FAR 11
+#define N_WSIZE 9
+#define WALL_ODD 9523                  /* 1/256 m: low walls 16 m long from here on */
 #define WALL_STAND 11
-#define N_OVERZ 6
+#define N_OVERZ 9
 #define N_BRIDGEZ 8
 #define N_OVER 4
 #define N_RIVAL_SIZE 10

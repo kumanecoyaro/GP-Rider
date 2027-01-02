@@ -60,9 +60,14 @@ put(1, 'tree', *range(115, 122, 3), *range(152, 165, 4), 246, 250, 260, 264, 292
 over = np.zeros(N, int)
 for i, k_ in ((4, 1), (392, 1), (526, 3), (541, 4), (628, 2), (700, 2), (276, 5)): over[i] = k_
 # the ferris wheel: (520, 190) m is where nine sightings along the lap cross.  -> where it is on the screen, and how large
-pd = np.roll(m_ := p[::4], -1, 0) - m_; hd = np.angle(sum(np.roll(np.exp(1j * np.arctan2(pd[:, 1], pd[:, 0])), q) for q in (-1, 0, 1)))
+# The direction is smoothed over 7 segments, and the game goes evenly from one segment's place to the next one's.
+# It stays from one side of the screen to the other: where it gets nearer than 700 m, all the way, else not at all
+pd = np.roll(m_ := p[::4], -1, 0) - m_; hd = np.angle(sum((4 - abs(q)) * np.roll(np.exp(1j * np.arctan2(pd[:, 1], pd[:, 0])), q) for q in range(-3, 4)))
 wv = np.array([520., 190.]) - m_; dist = np.hypot(*wv.T); be = (hd - np.arctan2(wv[:, 1], wv[:, 0]) + np.pi) % (2 * np.pi) - np.pi
-wx = np.where((abs(be) < .75) & (dist < 700), np.round(256 * np.tan(np.clip(be, -1, 1))), 999).astype(int); ws = np.digitize(6400 / dist, [12, 16, 22])
+wx = np.where(abs(be) < 1.2, np.round(256 * np.tan(np.clip(be, -1.2, 1.2))), 999).astype(int); ws = np.digitize(6400 / dist, [9, 11, 13, 15.5, 18.5, 22.5])
+on = np.flatnonzero(abs(wx) < 200)
+for run in np.split(on, np.flatnonzero(np.diff(on) > 1) + 1):
+    if dist[run].min() > 700: wx[run[0] - 1:run[-1] + 2] = 999
 wrapv = lambda v: np.r_[v, v[:40]]                      # look-ahead may run past the lap end
 arr = lambda t_, n, v: ['const %s %s[%s] = {' % (t_, n, 'N_SEG' if len(v) == N else 'N_SEG + 40')] + ['  ' + ', '.join(map(str, v[i:i + 24])) + ',' for i in range(0, len(v), 24)] + ['};']
 vmax = np.minimum(292, 3.6 * np.sqrt(9.8 * 2.05 / np.maximum(abs(curv), 1e-4)) * 1.0)

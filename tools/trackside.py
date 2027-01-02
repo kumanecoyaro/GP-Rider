@@ -85,7 +85,7 @@ def t_pits(u, v, d, c):
 # one size apart is only how steeply the foot runs on the screen, whatever the reason (the camera leans, we are close to it, a bend).
 # Upright things stay nearly upright then: a building turned by the whole 24 degrees seems to fall over.
 SLOPES = [-.28, -.12, .03, .18, .34, .52, .74, 1.05]; LEAN = .22
-LEN = [50, 44, 38, 15]                                     # pixels
+LEN = [50, 44, 42, 32]                                     # pixels
 #        name       texture    from the centre line (m), height, palette, the largest drawing is the one for this distance
 WALLS = [('RAIL', t_rail, 10.5, 1.1, 0, 17), ('RAILF', t_railf, 10.5, 2.9, 0, 33), ('ADS', t_ads, 10.5, 1.2, 0, 17), ('BARRIER', t_barrier, 12, 1.1, 1, 17),
          ('BARRIERF', t_barrierf, 12, 2.9, 1, 33), ('HILL', t_green, 11, 4.3, 1, 33), ('BANK', t_green, 11, 2.5, 1, 33), ('BOARDS', t_barrier, 12, 4.5, 1, 33), ('WOODS', t_barrier, 12, 5.0, 1, 33),
@@ -140,7 +140,7 @@ def size(n, i):
 
 
 def length(n, i):
-    k = size(n, i); return LEN[k // 2] if n < N_LOW else ((56, 56, 56, 55, 54, 34, 20, 13, 8) if n >= STAND else (50, 50, 50, 46, 42, 27, 17, 12, 8))[k]
+    k = size(n, i); return LEN[k // 2] if n < N_LOW else ((56, 56, 56, 55, 54, 34, 32, 24, 16) if n >= STAND else (50, 50, 50, 48, 48, 32, 32, 24, 16))[k]
 
 
 def wall(n, i, j):

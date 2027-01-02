@@ -457,7 +457,7 @@ def main():
     for o in side[nw:nw + no]: ot.append(bikes.add(*o))
     for o in side[nw + no:]: bt.append(bikes.add(*o))
     kt = [bikes.add(*k_) if k_ else 0 for k_ in krb]
-    wheel = [bikes.add(*T.wheel(r)) for r in (10, 14, 19, 25)]
+    wheel = [bikes.add(*T.wheel(r)) for r in (8, 10, 12, 14, 17, 20, 25)]
     fr['HILL'] = [sheet.add(hill(s), 16, 16) for s in (1, 2)]
     fr['CLOUD'] = [sheet.add(cloud(0), 28, 24), sheet.add(cloud(1), 20, 4)]
     fr['CHECK'] = [sheet.add(checker(w), w / 2, max(2, w // 6)) for w in (32, 20, 12, 8)]
